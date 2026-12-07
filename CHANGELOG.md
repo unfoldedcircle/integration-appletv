@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## v0.26.2 - 2026-12-07
+### Changed
+- Update ucapi to 0.8.0.
+- Update r2-pyinstaller to 0.8.1.
+- Bump ruff from 0.15.21 to 0.17.6 ([#221](https://github.com/unfoldedcircle/integration-appletv/pull/221)).
+- Bump pytest-asyncio from 1.4.1 to 1.5.0 ([#218](https://github.com/unfoldedcircle/integration-appletv/pull/218)).
+- Bump softprops/action-gh-release from 3.0.3 to 3.0.4 ([#215](https://github.com/unfoldedcircle/integration-appletv/pull/215)).
+- Set pytest fixture loop scope.
+- Ignore pyee >= 14 in dependabot as it dropped support for Python 3.11.
+
 ## v0.26.1 - 2026-11-14
 ### Fixed
 - Apple TV 4K (4th generation) discovery with the existing pyatv dependency and future model recognition by @pgiralt ([#210](https://github.com/unfoldedcircle/integration-appletv/pull/210)).
