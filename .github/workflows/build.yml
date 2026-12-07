@@ -73,7 +73,7 @@ jobs:
             "cd /workspace && \
               python -m pip install -r requirements.txt && \
               python intg-appletv/custom_driver.py && \
-              pyinstaller --clean --onedir --name intg-appletv --add-data intg-appletv/locales:locales --collect-all zeroconf intg-appletv/driver.py"
+              pyinstaller --clean --onedir --strip --name intg-appletv --add-data intg-appletv/locales:locales --collect-all zeroconf intg-appletv/driver.py"
           echo "Clean up locales"
           cd dist/intg-appletv/_internal/locales
           rm -Rf *.pot Makefile README.md */LC_MESSAGES/*.po
