@@ -348,7 +348,7 @@ class AppleTv(interface.AudioListener, interface.DeviceListener):
         except asyncio.CancelledError:
             return
         if exc is not None:
-            logging.getLogger(__name__).exception(
+            logging.getLogger(__name__).error(
                 "Background task failed for %s",
                 self.log_id,
                 exc_info=exc,
