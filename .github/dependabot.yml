@@ -6,6 +6,10 @@ updates:
       interval: "daily"
     cooldown:
       default-days: 14
+    ignore:
+      # pyee 14 dropped support for Python 3.11
+      - dependency-name: "pyee"
+        versions: [ ">= 14.0.0" ]
 
   - package-ecosystem: "github-actions"
     directory: "/"
