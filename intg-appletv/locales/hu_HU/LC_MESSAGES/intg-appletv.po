@@ -4,8 +4,17 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 "Language: hu_HU\n"
 
+msgid "Setup process"
+msgstr "A telepítési folyamat"
+
 msgid "Apple TV 4 and newer are supported and the device must be on the same network as the remote."
 msgstr "Az Apple TV 4 és újabb verziók támogatottak, és az eszköznek ugyanazon a hálózaton kell lennie, mint a Remote, vagy mDNS reflectort kell használnia."
+
+msgid "Configure selected device"
+msgstr "A kiválasztott eszköz beállítása"
+
+msgid "Configuration mode"
+msgstr "Konfigurációs mód"
 
 msgid "Apple TV PIN"
 msgstr "Apple TV PIN"

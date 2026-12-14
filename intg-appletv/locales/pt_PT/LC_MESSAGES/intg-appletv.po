@@ -4,8 +4,17 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=n != 1;\n"
 "Language: pt_PT\n"
 
+msgid "Setup process"
+msgstr "Processo de configuração"
+
 msgid "Apple TV 4 and newer are supported and the device must be on the same network as the remote."
 msgstr "Apple TV 4 e versões mais recentes são compatíveis e o dispositivo deve estar na mesma rede que o Remote ou usar um refletor mDNS."
+
+msgid "Configure selected device"
+msgstr "Configurar o dispositivo selecionado"
+
+msgid "Configuration mode"
+msgstr "Modo de configuração"
 
 msgid "Apple TV PIN"
 msgstr "Apple TV PIN"
