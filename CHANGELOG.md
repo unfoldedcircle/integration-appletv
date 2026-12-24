@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 ### Added
 - Browse, search and play Apple Music without an additional app on the Apple TV. A token is only required for the library of the user.
+  See [Apple Music](README.md#apple-music) for the configuration.
+
+### Fixed
+- Ignore configuration entries without identifier instead of failing at startup and overwriting the configuration file.
 
 ---
 

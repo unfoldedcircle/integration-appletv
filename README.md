@@ -61,23 +61,49 @@ required on the Apple TV, but an Apple Music subscription. The Apple TV plays th
 This feature is experimental. It uses the undocumented web player API and an undocumented playback command, which Apple
 can change at any time.
 
+### Browsing and playback
+
+Open the media browser of the Apple TV media player entity on the Remote:
+
+- **Catalog**: charts of your country (playlists, albums, songs), and search of songs, albums, artists and playlists.
+- **Library**: playlists, albums, artists, songs, recently added and recently played. Requires a media user token.
+- Selecting a song in an album or a playlist starts the playback with this song and continues with the following ones.
+
 ### Configuration
 
-Apple Music can be enabled in the last step of the setup, after pairing an Apple TV. This step is optional. To enable or
-change it later, start the setup
-again, select the Apple TV and the action _Configure Apple Music for selected device_.
+Apple Music is enabled in the last step of the setup, after pairing an Apple TV. This step is optional: it can be skipped
+with _Next_. To enable or change it later, start the setup again, select the Apple TV and the action _Configure Apple
+Music for selected device_.
 
-- The catalog doesn't require any further configuration: the access token is loaded automatically from the Apple
-  Music web player and the country is taken from the settings of the Remote. They can be entered manually if this doesn't
-  work.
-- Your own library requires a _media user token_:
-    1. Open [music.apple.com](https://music.apple.com) in a desktop browser and sign in.
-    2. Copy the value of the cookie `media-user-token` in the developer tools, or run
-       `MusicKit.getInstance().musicUserToken` in the JavaScript console.
-    3. Paste it in the setup. It's verified before it is stored.
-- The media user token expires after some months and has to be replaced with a new one. The catalog remains available.
-- The media user token gives access to your Apple Music library: don't share it. It is stored unencrypted in the
-  configuration file of the integration.
+| Setting               | Required                  | Description                                                      |
+|-----------------------|---------------------------|------------------------------------------------------------------|
+| Enable Apple Music    | yes                       | Automatically enabled if a media user token is entered.          |
+| Media user token      | only for your own library | See below. Verified before it is stored.                         |
+| Country code          | no                        | Blank: country of your account, or of the Remote settings.       |
+| Developer token (JWT) | no                        | Blank: loaded and renewed automatically from the web player.     |
+
+#### Get the media user token
+
+The setup screen shows the same instructions. Use a computer: mobile browsers don't have developer tools.
+
+1. Open [music.apple.com](https://music.apple.com) in a browser and sign in.
+2. Open the developer tools: `F12`, or `Cmd+Option+I` on a Mac.  
+   Safari: enable the features for web developers in Settings, Advanced first.
+3. Chrome and Edge: select the _Application_ tab. Firefox and Safari: select the _Storage_ tab.
+4. Select _Cookies_, `music.apple.com`, and copy the value of `media-user-token`.
+5. Paste it in the _Media user token_ field of the setup.
+
+‼️ The media user token gives access to your Apple Music library: don't share it. It is stored unencrypted in the
+configuration file of the integration.
+
+The token expires after some months and has to be replaced with a new one. The catalog remains available without it.
+
+### Troubleshooting
+
+- The media browser doesn't show anything: check that Apple Music is enabled for this Apple TV in the setup. If it is,
+  remove the Apple TV entity from the Remote and add it again to update its features.
+- The library is no longer available: the media user token has probably expired. Enter a new one in the setup.
+- The charts of another country are shown: enter the country code in the setup, e.g. `fr`.
 
 ### Restrictions
 
