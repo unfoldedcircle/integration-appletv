@@ -40,7 +40,7 @@ _TOKEN_ISSUER = "AMPWebPlay"  # noqa: S105
 
 _JWT_PATTERN = re.compile(r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 _SCRIPT_PATTERN = re.compile(r"""["'(]((?:https://music\.apple\.com)?/assets/[A-Za-z0-9._~/-]+\.js)["')]""")
-_STOREFRONT_PATTERN = re.compile(r"/([a-z]{2})(?:/|$)")
+_STOREFRONT_PATTERN = re.compile(r"[a-z]{2}")
 
 
 class AppleMusicError(Exception):
@@ -86,7 +86,7 @@ def _find_token(script: str) -> str | None:
 
 
 class WebPlayerToken:
-    """Loads and caches the developer token of the web player."""
+    """Loads and caches the developer token of the web player, together with the country of the Remote."""
 
     def __init__(self, cache_dir: str | Path | None = None, url: str = WEB_PLAYER_URL) -> None:
         """
@@ -126,11 +126,19 @@ class WebPlayerToken:
             self._store_cache()
             return token
 
-    async def get_storefront(self) -> str | None:
-        """Return the country code which the web player has selected for this network, if known."""
-        if self._storefront is None:
-            await self.get()
+    @property
+    def storefront(self) -> str | None:
+        """Return the country code of the Remote, if known."""
         return self._storefront
+
+    def set_storefront(self, country_code: str | None) -> None:
+        """Set the country code of the Remote. It's stored to be available before the Remote is connected."""
+        storefront = (country_code or "").lower()
+        if not _STOREFRONT_PATTERN.fullmatch(storefront) or storefront == self._storefront:
+            return
+        _LOG.debug("Using country of the Remote for Apple Music: %s", storefront)
+        self._storefront = storefront
+        self._store_cache()
 
     async def _load(self) -> str:
         # No user token must be sent to the web player: use a separate session
@@ -145,9 +153,6 @@ class WebPlayerToken:
             ) as session:
                 async with session.get(self._url) as response:
                     page = await response.text()
-                    # The start page is redirected to the page of a country, e.g. /fr/new
-                    if match := _STOREFRONT_PATTERN.match(response.url.path):
-                        self._storefront = match[1]
                 if token := _find_token(page):
                     return token
                 scripts = list(dict.fromkeys(_SCRIPT_PATTERN.findall(page)))

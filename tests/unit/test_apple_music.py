@@ -262,7 +262,7 @@ async def test_expired_tokens(server: tuple[FakeApi, str]) -> None:
     """Expired tokens are reported as unauthorized."""
     provider = MagicMock()
     provider.get = AsyncMock(return_value="also old")
-    provider.get_storefront = AsyncMock(return_value="fr")
+    provider.storefront = "fr"
     for client in (
         AppleMusic("old", api_url=server[1], web_player_token=provider),
         AppleMusic(TOKEN, "old", "fr", api_url=server[1], web_player_token=provider),
@@ -271,6 +271,18 @@ async def test_expired_tokens(server: tuple[FakeApi, str]) -> None:
             await client.verify()
         assert err.value.status_code == StatusCodes.UNAUTHORIZED
         await client.close()
+
+
+async def test_catalog_is_available_with_expired_user_token(server: tuple[FakeApi, str]) -> None:
+    """Only the library must fail if the media user token has expired."""
+    provider = MagicMock()
+    provider.storefront = "fr"
+    client = AppleMusic(TOKEN, "old", api_url=server[1], web_player_token=provider)
+    result = await client.browse(BrowseOptions(media_id="music://album/500"))
+    assert result.media is not None and result.media.title == "Catalog album"
+    with pytest.raises(AppleMusicError):
+        await client.browse(BrowseOptions(media_id="music://library/albums"))
+    await client.close()
 
 
 async def test_token_helpers() -> None:
@@ -379,12 +391,12 @@ class FakeWebPlayer:
         """Create the application."""
         app = web.Application()
         app.router.add_get("/", self._start)
-        app.router.add_get("/fr/new", self._page)
+        app.router.add_get("/us/new", self._page)
         app.router.add_get("/assets/{name}", self._script)
         return app
 
     async def _start(self, _: web.Request) -> web.Response:
-        raise web.HTTPFound("/fr/new")  # noqa: EM101
+        raise web.HTTPFound("/us/new")  # noqa: EM101
 
     async def _page(self, request: web.Request) -> web.Response:
         assert "Media-User-Token" not in request.headers
@@ -414,11 +426,14 @@ async def test_web_player_token_is_loaded_once(player: tuple[FakeWebPlayer, str]
     provider = WebPlayerToken(tmp_path, player[1])
     tokens = await asyncio.gather(provider.get(), provider.get())
     assert tokens == [player[0].token] * 2
-    assert await provider.get_storefront() == "fr"
+    provider.set_storefront("FR")
 
     provider = WebPlayerToken(tmp_path, player[1])
     assert await provider.get() == player[0].token
-    assert await provider.get_storefront() == "fr"
+    assert provider.storefront == "fr"
+    provider.set_storefront(None)
+    provider.set_storefront("../me")
+    assert provider.storefront == "fr"
     assert player[0].downloads == 1
 
 
@@ -449,8 +464,13 @@ async def test_catalog_without_any_token(
 ) -> None:
     """The catalog of the user's country is available without any configuration."""
     monkeypatch.setattr(f"{__name__}.TOKEN", player[0].token)
-    client = AppleMusic(api_url=server[1], web_player_token=WebPlayerToken(url=player[1]))
+    provider = WebPlayerToken(url=player[1])
+    client = AppleMusic(api_url=server[1], web_player_token=provider)
     await client.verify()
+    assert server[0].requests[-1][0] == "/v1/storefronts/us"
+    provider.set_storefront("FR")  # the Remote has connected in the meantime
+    await client.verify()
+    assert server[0].requests[-1][0] == "/v1/storefronts/fr"
     result = await client.browse(BrowseOptions(media_id="music://album/500"))
     assert result.media is not None and result.media.title == "Catalog album"
     await client.close()

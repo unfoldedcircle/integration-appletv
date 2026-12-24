@@ -219,8 +219,8 @@ class AppleMusic:
 
         :param token: optional developer token (JWT). The web player token is used if not set or if it has expired.
         :param user_token: optional media user token for library access
-        :param storefront: country code of the catalog. Determined from the user's account or from the web
-                           player if not set.
+        :param storefront: country code of the catalog. Determined from the user's account or from the
+                           settings of the Remote if not set.
         :param api_url: API base url
         :param web_player_token: provider of the web player token, the shared instance is used by default.
         """
@@ -295,21 +295,21 @@ class AppleMusic:
             raise AppleMusicError(msg) from err
 
     async def _get_storefront(self) -> str:
-        if self._storefront is None:
-            if self._user_token:
+        if self._storefront:
+            return self._storefront
+        if self._user_token:
+            try:
                 data = await self._get("/v1/me/storefront")
-                self._storefront = data["data"][0]["id"]
+            except AppleMusicError as err:
+                if err.status_code != StatusCodes.UNAUTHORIZED:
+                    raise
+                # The catalog must remain available if the media user token has expired
+                _LOG.warning("Cannot get country of the account: %s", err)
             else:
-                self._storefront = await self._get_web_player_storefront()
-        return self._storefront or DEFAULT_STOREFRONT
-
-    async def _get_web_player_storefront(self) -> str:
-        try:
-            return await self._web_player_token.get_storefront() or DEFAULT_STOREFRONT
-        except AppleMusicError as err:
-            # not required if the user has configured a developer token
-            _LOG.warning("Cannot determine country, using %s: %s", DEFAULT_STOREFRONT, err)
-            return DEFAULT_STOREFRONT
+                self._storefront = data["data"][0]["id"]
+                return data["data"][0]["id"]
+        # Not stored: the country of the Remote might not be known yet
+        return self._web_player_token.storefront or DEFAULT_STOREFRONT
 
     async def _get_items(self, path: str, offset: int, limit: int, page_size: int = PAGE_SIZE) -> _Page:
         """Get a range of items of a collection."""

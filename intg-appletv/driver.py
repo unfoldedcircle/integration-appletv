@@ -71,6 +71,18 @@ def _spawn_task(coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
     return task
 
 
+@api.listens_to(ucapi.Events.CLIENT_CONNECTED)
+async def on_client_connected(websocket: Any) -> None:
+    """Get the country of the Remote, which is required to select the Apple Music catalog."""
+    try:
+        localization = await api.get_localization_cfg(websocket)
+    except (TimeoutError, ConnectionError) as err:
+        _LOG.warning("Cannot get localization settings of the Remote: %s", type(err).__name__)
+        return
+    if localization:
+        apple_music_token.get_web_player_token().set_storefront(localization.get("country_code"))
+
+
 @api.listens_to(ucapi.Events.CONNECT)
 async def on_r2_connect_cmd() -> None:
     """Connect all configured ATVs when the Remote Two sends the connect command."""

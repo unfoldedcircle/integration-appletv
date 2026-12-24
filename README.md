@@ -65,8 +65,9 @@ can change at any time.
 
 Start the setup of the integration, select the Apple TV and the action _Configure Apple Music for selected device_.
 
-- The catalog doesn't require any further configuration: the access token and the country are determined automatically
-  from the Apple Music web player. They can be entered manually if this doesn't work.
+- The catalog doesn't require any further configuration: the access token is loaded automatically from the Apple
+  Music web player and the country is taken from the settings of the Remote. They can be entered manually if this doesn't
+  work.
 - Your own library requires a _media user token_:
     1. Open [music.apple.com](https://music.apple.com) in a desktop browser and sign in.
     2. Copy the value of the cookie `media-user-token` in the developer tools, or run
