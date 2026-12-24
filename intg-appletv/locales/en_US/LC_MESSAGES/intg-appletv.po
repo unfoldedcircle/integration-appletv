@@ -142,3 +142,83 @@ msgstr "IP address"
 #: ../setup_flow.py:657
 msgid "Change volume on all connected devices"
 msgstr "Change volume on all connected devices"
+
+#: ../setup_flow.py
+msgid "Configure Apple Music for selected device"
+msgstr "Configure Apple Music for selected device"
+
+#: ../setup_flow.py
+msgid "Error"
+msgstr "Error"
+
+#: ../setup_flow.py
+msgid "Apple Music"
+msgstr "Apple Music"
+
+#: ../setup_flow.py
+msgid "Browse, search and play music without an additional app on the Apple TV."
+msgstr "Browse, search and play music without an additional app on the Apple TV."
+
+#: ../setup_flow.py
+msgid "Configure Apple Music"
+msgstr "Configure Apple Music"
+
+#: ../setup_flow.py
+msgid "The country code must have two letters."
+msgstr "The country code must have two letters."
+
+#: ../setup_flow.py
+msgid "Only your own library requires a media user token. All other fields can be left blank."
+msgstr "Only your own library requires a media user token. All other fields can be left blank."
+
+#: ../setup_flow.py
+msgid "Enable Apple Music"
+msgstr "Enable Apple Music"
+
+#: ../setup_flow.py
+msgid "New media user token (for your library)"
+msgstr "New media user token (for your library)"
+
+#: ../setup_flow.py
+msgid "Media user token (for your library)"
+msgstr "Media user token (for your library)"
+
+#: ../setup_flow.py
+msgid "Remove current media user token"
+msgstr "Remove current media user token"
+
+#: ../setup_flow.py
+msgid "Country code (blank: automatic)"
+msgstr "Country code (blank: automatic)"
+
+#: ../setup_flow.py
+msgid "Developer token (blank: automatic)"
+msgstr "Developer token (blank: automatic)"
+
+#: ../setup_flow.py
+msgid "This step is optional: click _Next_ to skip it. You can enable it later."
+msgstr "This step is optional: click _Next_ to skip it. You can enable it later."
+
+#: ../setup_flow.py
+msgid "How to get the media user token"
+msgstr "How to get the media user token"
+
+#: ../setup_flow.py
+msgid "Open [music.apple.com](https://music.apple.com) in a browser on a computer and sign in."
+msgstr "Open [music.apple.com](https://music.apple.com) in a browser on a computer and sign in."
+
+#: ../setup_flow.py
+msgid "Open the developer tools: F12, or Cmd+Option+I on a Mac."
+msgstr "Open the developer tools: F12, or Cmd+Option+I on a Mac."
+
+#: ../setup_flow.py
+msgid "Chrome, Edge: _Application_ tab. Firefox, Safari: _Storage_ tab."
+msgstr "Chrome, Edge: _Application_ tab. Firefox, Safari: _Storage_ tab."
+
+#: ../setup_flow.py
+msgid "Select _Cookies_, music.apple.com, and copy the value of **media-user-token**."
+msgstr "Select _Cookies_, music.apple.com, and copy the value of **media-user-token**."
+
+#: ../setup_flow.py
+msgid "Paste it in the field below. Keep it secret: it gives access to your library."
+msgstr "Paste it in the field below. Keep it secret: it gives access to your library."

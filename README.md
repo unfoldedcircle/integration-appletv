@@ -46,11 +46,74 @@ Supported commands:
 - App switcher
 - Start screensaver
 - Stream audio to one or multiple output devices
+- Browse, search and play Apple Music (optional, see [Apple Music](#apple-music))
 
 Please note:
 
 - Certain commands like channel up & down are app dependant and don't work with every app!
 - Not every app provides media information and artwork.
+
+## Apple Music
+
+Albums, playlists and songs can be browsed, searched and played in the Music app of the Apple TV. No additional app is
+required on the Apple TV, but an Apple Music subscription. The Apple TV plays the music with its own account.
+
+This feature is experimental. It uses the undocumented web player API and an undocumented playback command, which Apple
+can change at any time.
+
+### Browsing and playback
+
+Open the media browser of the Apple TV media player entity on the Remote:
+
+- **Catalog**: charts of your country (playlists, albums, songs), and search of songs, albums, artists and playlists.
+- **Library**: playlists, albums, artists, songs, recently added and recently played. Requires a media user token.
+- Selecting a song in an album or a playlist starts the playback with this song and continues with the following ones.
+
+### Configuration
+
+Apple Music is enabled in the last step of the setup, after pairing an Apple TV. This step is optional: it can be skipped
+with _Next_. To enable or change it later, start the setup again, select the Apple TV and the action _Configure Apple
+Music for selected device_.
+
+| Setting               | Required                  | Description                                                      |
+|-----------------------|---------------------------|------------------------------------------------------------------|
+| Enable Apple Music    | yes                       | Automatically enabled if a media user token is entered.          |
+| Media user token      | only for your own library | See below. Verified before it is stored.                         |
+| Country code          | no                        | Blank: country of your account, or of the Remote settings.       |
+| Developer token (JWT) | no                        | Blank: loaded and renewed automatically from the web player.     |
+
+#### Get the media user token
+
+The setup screen shows the same instructions. Use a computer: mobile browsers don't have developer tools.
+
+1. Open [music.apple.com](https://music.apple.com) in a browser and sign in.
+2. Open the developer tools: `F12`, or `Cmd+Option+I` on a Mac.  
+   Safari: enable the features for web developers in Settings, Advanced first.
+3. Chrome and Edge: select the _Application_ tab. Firefox and Safari: select the _Storage_ tab.
+4. Select _Cookies_, `music.apple.com`, and copy the value of `media-user-token`.
+5. Paste it in the _Media user token_ field of the setup.
+
+‼️ The media user token gives access to your Apple Music library: don't share it. It is stored unencrypted in the
+configuration file of the integration.
+
+The token expires after about 6 months, or earlier if Apple revokes it. Apple doesn't provide a way to renew it
+automatically: get a new one and enter it with the action _Configure Apple Music for selected device_. In the meantime,
+the media browser shows _Library access has expired_ instead of the library, and the catalog remains available.
+
+### Troubleshooting
+
+- The media browser doesn't show anything: check that Apple Music is enabled for this Apple TV in the setup. If it is,
+  remove the Apple TV entity from the Remote and add it again to update its features.
+- The media browser shows _Library access has expired_: enter a new media user token in the setup.
+- The charts of another country are shown: enter the country code in the setup, e.g. `fr`.
+
+### Restrictions
+
+- Songs which you have uploaded and which are not available in the Apple Music catalog can't be played.
+- Music videos and radio stations are not supported.
+- At most 500 tracks of a playlist are played.
+- The catalog is searched by default. The library is searched from one of the library folders, or by selecting the
+  `directory` media class as filter.
 
 ## Requirements
 

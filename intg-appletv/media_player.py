@@ -13,8 +13,22 @@ from typing import Any, cast
 from pyatv.const import PowerState
 from typing_extensions import override
 from ucapi import IntegrationAPI, RepeatMode, StatusCodes
-from ucapi.media_player import Attributes, Commands, DeviceClasses, Features, MediaPlayer, Options, States
+from ucapi.media_player import (
+    Attributes,
+    BrowseOptions,
+    BrowseResults,
+    Commands,
+    DeviceClasses,
+    Features,
+    MediaPlayer,
+    Options,
+    SearchOptions,
+    SearchResults,
+    States,
+)
 
+from apple_music import SEARCH_LIBRARY_CLASS, SEARCH_MEDIA_CLASSES
+from apple_music_token import AppleMusicError
 from config import AtvDevice
 from entities import AppleTVEntity
 from hid import UsagePage
@@ -138,6 +152,17 @@ class AppleTVMediaPlayer(MediaPlayer, AppleTVEntity):
             features.append(Features.SHUFFLE)
 
         attributes = filter_attributes(device.attributes, Attributes)
+        if config_device.apple_music:
+            features += [
+                Features.PLAY_MEDIA,
+                Features.BROWSE_MEDIA,
+                Features.SEARCH_MEDIA,
+                Features.SEARCH_MEDIA_CLASSES,
+            ]
+            search_classes = list(SEARCH_MEDIA_CLASSES)
+            if config_device.apple_music_user_token:
+                search_classes.append(SEARCH_LIBRARY_CLASS)
+            attributes[Attributes.SEARCH_MEDIA_CLASSES] = search_classes
         options: dict[str, list[Any]] = {Options.SIMPLE_COMMANDS: list(SimpleCommands)}
         cast("Any", super()).__init__(
             entity_id, config_device.name, features, attributes, device_class=DeviceClasses.TV, options=options
@@ -335,10 +360,50 @@ class AppleTVMediaPlayer(MediaPlayer, AppleTVEntity):
                 res = await self._device.play()
             case SimpleCommands.PAUSE:
                 res = await self._device.pause()
+            case Commands.PLAY_MEDIA:
+                res = await self._play_media(_get_cmd_param("media_id", params))
             case _:
                 pass
 
         return res
+
+    async def _play_media(self, media_id: Any) -> StatusCodes:
+        """Play an item returned by a browse or search request."""
+        if not isinstance(media_id, str):
+            return StatusCodes.BAD_REQUEST
+        if (apple_music := self._device.apple_music) is None:
+            _LOG.warning("[%s] Apple Music is not enabled in the integration setup", self._device.log_id)
+            return StatusCodes.NOT_IMPLEMENTED
+        try:
+            request = await apple_music.get_play_request(media_id)
+        except AppleMusicError as err:
+            _LOG.warning("[%s] Cannot play %s: %s", self._device.log_id, media_id, err)
+            return err.status_code
+        return await self._device.play_music(request.track_ids, request.album_id)
+
+    @override
+    async def browse(self, options: BrowseOptions) -> BrowseResults | StatusCodes:
+        """Browse the Apple Music library and catalog."""
+        if (apple_music := self._device.apple_music) is None:
+            _LOG.warning("[%s] Apple Music is not enabled in the integration setup", self._device.log_id)
+            return StatusCodes.NOT_IMPLEMENTED
+        try:
+            return await apple_music.browse(options)
+        except AppleMusicError as err:
+            _LOG.warning("[%s] Cannot browse %s: %s", self._device.log_id, options.media_id, err)
+            return err.status_code
+
+    @override
+    async def search(self, options: SearchOptions) -> SearchResults | StatusCodes:
+        """Search the Apple Music library or catalog."""
+        if (apple_music := self._device.apple_music) is None:
+            _LOG.warning("[%s] Apple Music is not enabled in the integration setup", self._device.log_id)
+            return StatusCodes.NOT_IMPLEMENTED
+        try:
+            return await apple_music.search(options)
+        except AppleMusicError as err:
+            _LOG.warning("[%s] Cannot search: %s", self._device.log_id, err)
+            return err.status_code
 
     @override
     def filter_attributes(self, update: dict[str, Any], *, force: bool = False) -> dict[str, Any]:
