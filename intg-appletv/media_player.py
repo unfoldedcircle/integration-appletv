@@ -27,7 +27,8 @@ from ucapi.media_player import (
     States,
 )
 
-from apple_music import SEARCH_LIBRARY_CLASS, SEARCH_MEDIA_CLASSES, AppleMusicError
+from apple_music import SEARCH_LIBRARY_CLASS, SEARCH_MEDIA_CLASSES
+from apple_music_token import AppleMusicError
 from config import AtvDevice
 from entities import AppleTVEntity
 from hid import UsagePage
@@ -151,7 +152,7 @@ class AppleTVMediaPlayer(MediaPlayer, AppleTVEntity):
             features.append(Features.SHUFFLE)
 
         attributes = filter_attributes(device.attributes, Attributes)
-        if config_device.apple_music_token:
+        if config_device.apple_music:
             features += [
                 Features.PLAY_MEDIA,
                 Features.BROWSE_MEDIA,

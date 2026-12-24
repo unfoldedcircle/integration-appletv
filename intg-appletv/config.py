@@ -51,8 +51,10 @@ class AtvDevice:
     """Actual identifier of the device, which can change over time."""
     global_volume: bool | None = True
     """Change volume on all connected devices."""
+    apple_music: bool = False
+    """Enable browsing, searching and playing Apple Music."""
     apple_music_token: str | None = field(default=None, repr=False)
-    """Apple Music developer token (JWT). Enables media browsing and searching."""
+    """Optional Apple Music developer token (JWT). Loaded automatically if not set."""
     apple_music_user_token: str | None = field(default=None, repr=False)
     """Optional Apple Music media user token to access the library."""
     apple_music_storefront: str | None = None
@@ -208,6 +210,8 @@ class Devices:
                     item.get("address"),
                     item.get("mac_address"),
                     item.get("global_volume", True),
+                    # configurations of the first version were enabled by the token
+                    item.get("apple_music", bool(item.get("apple_music_token"))),
                     item.get("apple_music_token"),
                     item.get("apple_music_user_token"),
                     item.get("apple_music_storefront"),

@@ -63,16 +63,17 @@ can change at any time.
 
 ### Configuration
 
-1. Open [music.apple.com](https://music.apple.com) in a desktop browser and sign in.
-2. Run the following commands in the JavaScript console of the browser to get the tokens:
-   - Developer token (JWT): `MusicKit.getInstance().developerToken`
-   - Media user token: `MusicKit.getInstance().musicUserToken`
-3. Start the setup of the integration, select the Apple TV and the action _Configure Apple Music for selected device_.
-4. Paste the tokens. They are verified before they are stored.
+Start the setup of the integration, select the Apple TV and the action _Configure Apple Music for selected device_.
 
-- The developer token is mandatory, the media user token is only required for your own library.
-- Both tokens expire. Repeat the steps to renew them: a field which is left blank keeps the current token.
-- The media user token gives access to your Apple Music library: don't share it. The tokens are stored unencrypted in the
+- The catalog doesn't require any further configuration: the access token and the country are determined automatically
+  from the Apple Music web player. They can be entered manually if this doesn't work.
+- Your own library requires a _media user token_:
+    1. Open [music.apple.com](https://music.apple.com) in a desktop browser and sign in.
+    2. Copy the value of the cookie `media-user-token` in the developer tools, or run
+       `MusicKit.getInstance().musicUserToken` in the JavaScript console.
+    3. Paste it in the setup. It's verified before it is stored.
+- The media user token expires after some months and has to be replaced with a new one. The catalog remains available.
+- The media user token gives access to your Apple Music library: don't share it. It is stored unencrypted in the
   configuration file of the integration.
 
 ### Restrictions

@@ -366,7 +366,7 @@ class AppleTv(interface.AudioListener, interface.DeviceListener):
 
     @staticmethod
     def _create_apple_music(device: AtvDevice) -> AppleMusic | None:
-        if not device.apple_music_token:
+        if not device.apple_music:
             return None
         return AppleMusic(device.apple_music_token, device.apple_music_user_token, device.apple_music_storefront)
 

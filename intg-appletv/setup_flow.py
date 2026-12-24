@@ -27,7 +27,8 @@ from ucapi import (
     UserDataResponse,
 )
 
-from apple_music import AppleMusic, AppleMusicError, normalize_token, token_expiration
+from apple_music import AppleMusic, normalize_token
+from apple_music_token import AppleMusicError
 import config
 from config import AtvDevice, AtvProtocol
 import discover
@@ -648,7 +649,7 @@ async def _handle_device_reconfigure(msg: UserDataResponse) -> SetupComplete | S
 
 def _apple_music_form(device: AtvDevice, error: dict[str, str] | None = None) -> RequestUserInput:
     """
-    Create the input form for the Apple Music tokens.
+    Create the input form for Apple Music.
 
     The field identifiers ``token`` and ``access_token`` are redacted in the log messages of ucapi. Configured tokens
     are not sent back to the client.
@@ -656,7 +657,7 @@ def _apple_music_form(device: AtvDevice, error: dict[str, str] | None = None) ->
     settings: list[dict[str, Any]] = []
     if error:
         settings.append({"id": "error", "label": _a("Error"), "field": {"label": {"value": error}}})
-    settings.append(
+    settings += [
         {
             "id": "info",
             "label": _a("Apple Music"),
@@ -665,60 +666,52 @@ def _apple_music_form(device: AtvDevice, error: dict[str, str] | None = None) ->
                     "value": _am(
                         __("Browse, search and play music without an additional app on the Apple TV."),
                         "\n\n",
-                        __("Both tokens expire and must be renewed. Leave a field blank to keep the current token."),
+                        __("Only your own library requires a media user token. All other fields can be left blank."),
                     )
                 }
             },
-        }
-    )
-    if device.apple_music_token:
-        expiration = token_expiration(device.apple_music_token)
+        },
+        {
+            "id": "enabled",
+            "label": _a("Enable Apple Music"),
+            "field": {"checkbox": {"value": True}},
+        },
+        {
+            "id": "access_token",
+            "label": _a("New media user token (for your library)")
+            if device.apple_music_user_token
+            else _a("Media user token (for your library)"),
+            "field": {"password": {"value": ""}},
+        },
+    ]
+    if device.apple_music_user_token:
         settings.append(
             {
-                "id": "status",
-                "label": _a("Current developer token"),
-                "field": {
-                    "label": {
-                        "value": _af("Valid until {date}", date=expiration.date().isoformat())
-                        if expiration
-                        else _a("Configured")
-                    }
-                },
+                "id": "remove_user_token",
+                "label": _a("Remove current media user token"),
+                "field": {"checkbox": {"value": False}},
             }
         )
     settings += [
         {
-            "id": "token",
-            "label": _a("Developer token (JWT)"),
-            "field": {"password": {"value": ""}},
-        },
-        {
-            "id": "access_token",
-            "label": _a("Media user token (optional, for your library)"),
-            "field": {"password": {"value": ""}},
-        },
-        {
             "id": "storefront",
-            "label": _a("Country code (blank: from your account)"),
+            "label": _a("Country code (blank: automatic)"),
             "field": {"text": {"value": device.apple_music_storefront or ""}},
         },
+        {
+            "id": "token",
+            "label": _a("Developer token (blank: automatic)"),
+            "field": {"password": {"value": ""}},
+        },
     ]
-    if device.apple_music_token:
-        settings.append(
-            {
-                "id": "remove_apple_music",
-                "label": _a("Remove Apple Music configuration"),
-                "field": {"checkbox": {"value": False}},
-            }
-        )
     return RequestUserInput(_a("Configure Apple Music"), settings)
 
 
 async def _handle_apple_music(msg: UserDataResponse) -> RequestUserInput | SetupComplete | SetupError:
     """
-    Process the Apple Music tokens.
+    Process the Apple Music configuration.
 
-    The tokens are verified before they are stored. The form is shown again if they are not accepted.
+    The access is verified before the configuration is stored. The form is shown again if it fails.
 
     :param msg: response data from the requested user data
     :return: the setup action on how to continue: SetupComplete after updating configuration
@@ -727,16 +720,16 @@ async def _handle_apple_music(msg: UserDataResponse) -> RequestUserInput | Setup
     if device is None:
         return SetupError()
 
-    if msg.input_values.get("remove_apple_music", "false") == "true":
-        device.apple_music_token = None
-        device.apple_music_user_token = None
-        device.apple_music_storefront = None
-    else:
-        token = normalize_token(msg.input_values.get("token", "")) or device.apple_music_token
-        user_token = normalize_token(msg.input_values.get("access_token", "")) or device.apple_music_user_token
+    token: str | None = None
+    user_token: str | None = None
+    storefront: str | None = None
+    enabled = msg.input_values.get("enabled", "true") == "true"
+    if enabled:
+        token = normalize_token(msg.input_values.get("token", "")) or None
+        user_token = normalize_token(msg.input_values.get("access_token", "")) or None
+        if user_token is None and msg.input_values.get("remove_user_token", "false") != "true":
+            user_token = device.apple_music_user_token
         storefront = msg.input_values.get("storefront", "").strip().lower() or None
-        if not token:
-            return _apple_music_form(device, _a("The developer token is missing."))
         if storefront and not (len(storefront) == 2 and storefront.isascii() and storefront.isalpha()):
             return _apple_music_form(device, _a("The country code must have two letters."))
 
@@ -749,10 +742,10 @@ async def _handle_apple_music(msg: UserDataResponse) -> RequestUserInput | Setup
         finally:
             await apple_music.close()
 
-        device.apple_music_token = token
-        device.apple_music_user_token = user_token
-        device.apple_music_storefront = storefront
-
+    device.apple_music = enabled
+    device.apple_music_token = token
+    device.apple_music_user_token = user_token
+    device.apple_music_storefront = storefront
     config.get_devices().add_or_update(device)  # triggers ATV instance update
 
     await asyncio.sleep(1)

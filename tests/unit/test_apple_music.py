@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 import datetime
 import json
 import plistlib
+import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -25,8 +26,9 @@ from ucapi import BrowseOptions, SearchOptions, StatusCodes, UserDataResponse
 from ucapi.api_definitions import Paging, RequestUserInput, SetupComplete
 from ucapi.media_player import Commands, Features, MediaClass, SearchMediaFilter
 
-from apple_music import AppleMusic, AppleMusicError, PlayRequest, normalize_token, token_expiration
+from apple_music import AppleMusic, PlayRequest, normalize_token
 import apple_music_queue
+from apple_music_token import AppleMusicError, WebPlayerToken, token_expiration
 from config import AtvDevice, Devices
 from media_player import AppleTVMediaPlayer
 import setup_flow
@@ -258,7 +260,13 @@ async def test_search_catalog_and_library(server: tuple[FakeApi, str], music: Ap
 
 async def test_expired_tokens(server: tuple[FakeApi, str]) -> None:
     """Expired tokens are reported as unauthorized."""
-    for client in (AppleMusic("old", api_url=server[1]), AppleMusic(TOKEN, "old", "fr", api_url=server[1])):
+    provider = MagicMock()
+    provider.get = AsyncMock(return_value="also old")
+    provider.get_storefront = AsyncMock(return_value="fr")
+    for client in (
+        AppleMusic("old", api_url=server[1], web_player_token=provider),
+        AppleMusic(TOKEN, "old", "fr", api_url=server[1], web_player_token=provider),
+    ):
         with pytest.raises(AppleMusicError) as err:
             await client.verify()
         assert err.value.status_code == StatusCodes.UNAUTHORIZED
@@ -308,7 +316,9 @@ async def test_play_tracks_reports_handler_error() -> None:
 
 
 def _device(token: str | None = None, user_token: str | None = None) -> AtvDevice:
-    return AtvDevice("test", "Test", [], apple_music_token=token, apple_music_user_token=user_token)
+    return AtvDevice(
+        "test", "Test", [], apple_music=token is not None, apple_music_token=token, apple_music_user_token=user_token
+    )
 
 
 async def test_features_depend_on_configuration() -> None:
@@ -348,40 +358,166 @@ async def test_config_tokens_are_stored_but_not_logged(tmp_path: Any) -> None:
     assert (stored.apple_music_token, stored.apple_music_user_token) == ("secret-jwt", "secret-user")
 
 
-async def test_setup_verifies_tokens(
-    server: tuple[FakeApi, str], tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+def _jwt(expires_in: float = 70 * 86400, issuer: str = "AMPWebPlay") -> str:
+    """Create a token with the header order of the current web player."""
+
+    def encode(data: dict[str, Any]) -> str:
+        return base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+
+    header = encode({"typ": "JWT", "alg": "ES256", "kid": "WebPlayKid"})
+    return f"{header}.{encode({'iss': issuer, 'exp': int(time.time() + expires_in)})}.c2ln"
+
+
+class FakeWebPlayer:
+    """Web player with a redirect to a country page and a script with the token."""
+
+    def __init__(self) -> None:
+        self.token = _jwt()
+        self.downloads = 0
+
+    def create_app(self) -> web.Application:
+        """Create the application."""
+        app = web.Application()
+        app.router.add_get("/", self._start)
+        app.router.add_get("/fr/new", self._page)
+        app.router.add_get("/assets/{name}", self._script)
+        return app
+
+    async def _start(self, _: web.Request) -> web.Response:
+        raise web.HTTPFound("/fr/new")  # noqa: EM101
+
+    async def _page(self, request: web.Request) -> web.Response:
+        assert "Media-User-Token" not in request.headers
+        self.downloads += 1
+        html = '<script src="/assets/vendor~1.js"></script><script type="module" src="/assets/index~2.js"></script>'
+        # force response headers which exceed the default limit of aiohttp
+        return web.Response(text=html, content_type="text/html", headers={"X-Policy": "x" * 10000})
+
+    async def _script(self, request: web.Request) -> web.Response:
+        tokens = [_jwt(issuer="other"), _jwt(-10), self.token]
+        script = "".join(f'const a="{token}";' for token in tokens) if "index" in request.path else "const b=1"
+        return web.Response(text=script)
+
+
+@pytest_asyncio.fixture(name="player")
+async def fixture_player() -> AsyncIterator[tuple[FakeWebPlayer, str]]:
+    """Start the fake web player."""
+    player = FakeWebPlayer()
+    server = TestServer(player.create_app())
+    await server.start_server()
+    yield player, str(server.make_url("")).rstrip("/")
+    await server.close()
+
+
+async def test_web_player_token_is_loaded_once(player: tuple[FakeWebPlayer, str], tmp_path: Any) -> None:
+    """The token and the country are cached, also for the next start."""
+    provider = WebPlayerToken(tmp_path, player[1])
+    tokens = await asyncio.gather(provider.get(), provider.get())
+    assert tokens == [player[0].token] * 2
+    assert await provider.get_storefront() == "fr"
+
+    provider = WebPlayerToken(tmp_path, player[1])
+    assert await provider.get() == player[0].token
+    assert await provider.get_storefront() == "fr"
+    assert player[0].downloads == 1
+
+
+async def test_web_player_token_is_renewed(player: tuple[FakeWebPlayer, str], tmp_path: Any) -> None:
+    """An expiring token is replaced. An unchanged token isn't loaded again and again if it's rejected."""
+    cache = {"token": _jwt(3600), "storefront": "de"}
+    (tmp_path / "apple_music.json").write_text(json.dumps(cache), encoding="utf-8")
+    provider = WebPlayerToken(tmp_path, player[1])
+    assert await provider.get() == player[0].token
+
+    provider = WebPlayerToken(tmp_path, player[1])
+    for _ in range(3):
+        with pytest.raises(AppleMusicError):
+            await provider.get(rejected=player[0].token)
+    assert player[0].downloads == 2
+
+
+async def test_web_player_not_reachable() -> None:
+    """Network errors are reported and don't block the next attempt."""
+    provider = WebPlayerToken(url="http://127.0.0.1:1")
+    for _ in range(2):
+        with pytest.raises(AppleMusicError, match="Cannot load the web player"):
+            await provider.get()
+
+
+async def test_catalog_without_any_token(
+    server: tuple[FakeApi, str], player: tuple[FakeWebPlayer, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rejected tokens show the form again, accepted ones are stored. A blank field keeps the current token."""
+    """The catalog of the user's country is available without any configuration."""
+    monkeypatch.setattr(f"{__name__}.TOKEN", player[0].token)
+    client = AppleMusic(api_url=server[1], web_player_token=WebPlayerToken(url=player[1]))
+    await client.verify()
+    result = await client.browse(BrowseOptions(media_id="music://album/500"))
+    assert result.media is not None and result.media.title == "Catalog album"
+    await client.close()
+
+
+async def test_expired_manual_token_is_replaced(
+    server: tuple[FakeApi, str], player: tuple[FakeWebPlayer, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The web player token is used if the token of the user is no longer accepted."""
+    monkeypatch.setattr(f"{__name__}.TOKEN", player[0].token)
+    client = AppleMusic("old", api_url=server[1], web_player_token=WebPlayerToken(url=player[1]))
+    await client.verify()
+    await client.verify()
+    assert player[0].downloads == 1
+    await client.close()
+
+
+async def test_config_of_first_version_is_enabled(tmp_path: Any) -> None:
+    """Apple Music was enabled by the developer token in the first version."""
+    item = {"identifier": "test", "name": "Test", "credentials": [], "apple_music_token": "jwt"}
+    (tmp_path / "config.json").write_text(json.dumps([item]), encoding="utf-8")
+    device = Devices(str(tmp_path), None, None).get("test")
+    assert device is not None and device.apple_music
+
+
+async def test_setup(
+    server: tuple[FakeApi, str],
+    player: tuple[FakeWebPlayer, str],
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Apple Music can be enabled without a token. A rejected user token shows the form again."""
+    monkeypatch.setattr(f"{__name__}.TOKEN", player[0].token)
+    provider = WebPlayerToken(url=player[1])
     devices = Devices(str(tmp_path), None, None)
     devices.add_or_update(_device())
     monkeypatch.setattr("config.devices", devices)
     monkeypatch.setattr("setup_flow.asyncio.sleep", AsyncMock())
     monkeypatch.setattr(
-        "setup_flow.AppleMusic",
-        lambda *args: AppleMusic(*args, api_url=server[1]),  # pyright: ignore
+        "setup_flow.AppleMusic", lambda *args: AppleMusic(*args, api_url=server[1], web_player_token=provider)
     )
-    setup_flow._setup_step = setup_flow.SetupSteps.CONFIGURATION_MODE  # noqa: SLF001
 
-    result = await setup_flow.driver_setup_handler(UserDataResponse({"choice": "test", "action": "apple_music"}))
-    assert isinstance(result, RequestUserInput)
+    async def submit(**values: str) -> Any:
+        monkeypatch.setattr(setup_flow, "_setup_step", setup_flow.SetupSteps.CONFIGURATION_MODE)
+        form = await setup_flow.driver_setup_handler(UserDataResponse({"choice": "test", "action": "apple_music"}))
+        assert isinstance(form, RequestUserInput)
+        return await setup_flow.driver_setup_handler(UserDataResponse(values))
 
-    result = await setup_flow.driver_setup_handler(UserDataResponse({"token": "wrong", "access_token": ""}))
+    def stored() -> AtvDevice:
+        device = devices.get("test")
+        assert device is not None
+        return device
+
+    assert isinstance(await submit(enabled="true", access_token="", token="", storefront=""), SetupComplete)
+    assert stored().apple_music
+    assert stored().apple_music_token is None
+
+    result = await submit(enabled="true", access_token="wrong", token="", storefront="")  # noqa: S106
     assert isinstance(result, RequestUserInput)
     assert result.settings[0]["id"] == "error"
     assert "wrong" not in json.dumps(result.settings)
 
-    result = await setup_flow.driver_setup_handler(
-        UserDataResponse({"token": f"Bearer {TOKEN}", "access_token": USER_TOKEN, "storefront": "FR"})
-    )
-    assert isinstance(result, SetupComplete)
-    device = devices.get("test")
-    assert device is not None
-    assert (device.apple_music_token, device.apple_music_user_token) == (TOKEN, USER_TOKEN)
-    assert device.apple_music_storefront == "fr"
-
-    monkeypatch.setattr(setup_flow, "_setup_step", setup_flow.SetupSteps.APPLE_MUSIC)
-    monkeypatch.setattr(setup_flow, "_reconfigured_device", device)
-    result = await setup_flow.driver_setup_handler(UserDataResponse({"token": "", "access_token": ""}))
-    assert isinstance(result, SetupComplete)
-    device = devices.get("test")
-    assert device is not None and device.apple_music_token == TOKEN
+    assert isinstance(await submit(enabled="true", access_token=USER_TOKEN, storefront="FR"), SetupComplete)
+    assert (stored().apple_music_user_token, stored().apple_music_storefront) == (USER_TOKEN, "fr")
+    assert isinstance(await submit(enabled="true", access_token=""), SetupComplete)
+    assert stored().apple_music_user_token == USER_TOKEN
+    assert isinstance(await submit(enabled="true", access_token="", remove_user_token="true"), SetupComplete)  # noqa: S106
+    assert stored().apple_music_user_token is None
+    assert isinstance(await submit(enabled="false"), SetupComplete)
+    assert not stored().apple_music

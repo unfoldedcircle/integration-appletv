@@ -1,23 +1,19 @@
 """
 Apple Music catalog and library access for media browsing and searching.
 
-Uses the web API of the Apple Music web player with two tokens which the user has to provide and renew:
+Uses the web API of the Apple Music web player with two tokens:
 
-- The developer token (JWT) gives access to the catalog.
-- The optional media user token gives access to the user's library.
+- The developer token (JWT) gives access to the catalog. It's loaded automatically from the web player.
+- The optional media user token gives access to the user's library. It has to be provided by the user.
 
 :copyright: (c) 2026 by Unfolded Circle ApS.
 :license: Mozilla Public License Version 2.0, see LICENSE for more details.
 """
 
 import asyncio
-import base64
-import binascii
 from collections.abc import Mapping
 from dataclasses import dataclass
-import datetime
 from http import HTTPStatus
-import json
 import logging
 import re
 from typing import Any
@@ -27,10 +23,11 @@ from ucapi import BrowseMediaItem, BrowseOptions, BrowseResults, Pagination, Sea
 from ucapi.api_definitions import Paging
 from ucapi.media_player import MediaClass, MediaContentType
 
+from apple_music_token import WEB_PLAYER_URL, AppleMusicError, WebPlayerToken, get_web_player_token
+
 _LOG = logging.getLogger(__name__)
 
 API_URL = "https://amp-api.music.apple.com"
-WEB_PLAYER_URL = "https://music.apple.com"
 DEFAULT_STOREFRONT = "us"
 REQUEST_TIMEOUT = 10.0
 ARTWORK_SIZE = 480
@@ -52,15 +49,6 @@ _MEDIA_ID_PATTERN = re.compile(
     r"music://(?:(?P<type>song|album|artist|playlist)/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*))(?:/(?P<track>[A-Za-z0-9][A-Za-z0-9._-]*))?"
 )
 _LIBRARY_ID_PREFIXES = ("l.", "p.", "i.", "r.")
-
-
-class AppleMusicError(Exception):
-    """Apple Music request failed."""
-
-    def __init__(self, message: str, status_code: StatusCodes = StatusCodes.SERVICE_UNAVAILABLE) -> None:
-        """Create instance with the status code to return to the Remote."""
-        super().__init__(message)
-        self.status_code = status_code
 
 
 @dataclass(frozen=True)
@@ -147,16 +135,6 @@ def normalize_token(token: str) -> str:
     return "".join(token.strip().removeprefix("Bearer ").split())
 
 
-def token_expiration(token: str) -> datetime.datetime | None:
-    """Return the expiration date of a JWT, or None if not available. The signature isn't verified."""
-    try:
-        payload = token.split(".")[1]
-        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-        return datetime.datetime.fromtimestamp(claims["exp"], tz=datetime.UTC)
-    except (IndexError, KeyError, TypeError, ValueError, OverflowError, OSError, binascii.Error):
-        return None
-
-
 def _is_library_id(item_id: str) -> bool:
     return item_id.startswith(_LIBRARY_ID_PREFIXES)
 
@@ -230,23 +208,27 @@ class AppleMusic:
 
     def __init__(
         self,
-        token: str,
+        token: str | None = None,
         user_token: str | None = None,
         storefront: str | None = None,
         api_url: str = API_URL,
+        web_player_token: WebPlayerToken | None = None,
     ) -> None:
         """
         Create instance.
 
-        :param token: developer token (JWT)
+        :param token: optional developer token (JWT). The web player token is used if not set or if it has expired.
         :param user_token: optional media user token for library access
-        :param storefront: country code of the catalog. Determined from the user's account if not set.
+        :param storefront: country code of the catalog. Determined from the user's account or from the web
+                           player if not set.
         :param api_url: API base url
+        :param web_player_token: provider of the web player token, the shared instance is used by default.
         """
         self._token = token
         self._user_token = user_token
         self._storefront = storefront.lower() if storefront else None
         self._api_url = api_url
+        self._web_player_token = web_player_token or get_web_player_token()
         self._session: aiohttp.ClientSession | None = None
 
     async def close(self) -> None:
@@ -269,21 +251,19 @@ class AppleMusic:
     # --- requests ---
 
     async def _get(self, path: str, params: Mapping[str, str | int] | None = None) -> dict[str, Any]:
-        if self._session is None:
-            headers = {"Authorization": f"Bearer {self._token}", "Origin": WEB_PLAYER_URL}
-            if self._user_token:
-                headers["Media-User-Token"] = self._user_token
-            self._session = aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT))
-        try:
-            async with self._session.get(self._api_url + path, params=params) as response:
-                if response.status == HTTPStatus.OK:
-                    return await response.json(content_type=None)
-                status = response.status
-        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
-            msg = f"Request {path} failed: {type(err).__name__}"
-            raise AppleMusicError(msg) from err
+        token = self._token or await self._web_player_token.get()
+        status, data = await self._request(path, params, token)
+        if status == HTTPStatus.UNAUTHORIZED:
+            # The token has been replaced by Apple, or the token configured by the user has expired
+            _LOG.info("Developer token is not accepted, trying a new one")
+            token = await self._web_player_token.get(rejected=token)
+            status, data = await self._request(path, params, token)
+            if status != HTTPStatus.UNAUTHORIZED:
+                self._token = None
 
         match status:
+            case HTTPStatus.OK:
+                return data
             case HTTPStatus.UNAUTHORIZED:
                 msg = "Developer token is not valid or has expired"
                 raise AppleMusicError(msg, StatusCodes.UNAUTHORIZED)
@@ -297,14 +277,39 @@ class AppleMusic:
                 msg = f"Request {path} failed with status {status}"
                 raise AppleMusicError(msg)
 
+    async def _request(
+        self, path: str, params: Mapping[str, str | int] | None, token: str
+    ) -> tuple[int, dict[str, Any]]:
+        if self._session is None:
+            headers = {"Origin": WEB_PLAYER_URL}
+            if self._user_token:
+                headers["Media-User-Token"] = self._user_token
+            self._session = aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT))
+        try:
+            headers = {"Authorization": f"Bearer {token}"}
+            async with self._session.get(self._api_url + path, params=params, headers=headers) as response:
+                data = await response.json(content_type=None) if response.status == HTTPStatus.OK else {}
+                return response.status, data
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            msg = f"Request {path} failed: {type(err).__name__}"
+            raise AppleMusicError(msg) from err
+
     async def _get_storefront(self) -> str:
         if self._storefront is None:
             if self._user_token:
                 data = await self._get("/v1/me/storefront")
                 self._storefront = data["data"][0]["id"]
             else:
-                self._storefront = DEFAULT_STOREFRONT
+                self._storefront = await self._get_web_player_storefront()
         return self._storefront or DEFAULT_STOREFRONT
+
+    async def _get_web_player_storefront(self) -> str:
+        try:
+            return await self._web_player_token.get_storefront() or DEFAULT_STOREFRONT
+        except AppleMusicError as err:
+            # not required if the user has configured a developer token
+            _LOG.warning("Cannot determine country, using %s: %s", DEFAULT_STOREFRONT, err)
+            return DEFAULT_STOREFRONT
 
     async def _get_items(self, path: str, offset: int, limit: int, page_size: int = PAGE_SIZE) -> _Page:
         """Get a range of items of a collection."""

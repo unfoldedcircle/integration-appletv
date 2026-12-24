@@ -25,6 +25,7 @@ import ucapi
 from ucapi import Entity, media_player
 import ucapi.api as uc
 
+import apple_music_token
 import config
 from entities import AppleTVEntity
 from i18n import _a
@@ -395,6 +396,7 @@ async def main() -> None:
     logging.getLogger("tv").setLevel(level)
     logging.getLogger("apple_music").setLevel(level)
     logging.getLogger("apple_music_queue").setLevel(level)
+    logging.getLogger("apple_music_token").setLevel(level)
     logging.getLogger("driver").setLevel(level)
     logging.getLogger("config").setLevel(level)
     logging.getLogger("discover").setLevel(level)
@@ -431,6 +433,8 @@ async def main() -> None:
     CompanionAPI.connect = monkey_patch.patched_companion_api_connect
     MrpProtocol.start = monkey_patch.patched_mrp_protocol_start
     AP2Session.setup_remote_control = monkey_patch.patched_ap2_session_setup_remote_control
+
+    apple_music_token.web_player_token = apple_music_token.WebPlayerToken(api.config_dir_path)
 
     # load paired devices
     config.devices = config.Devices(api.config_dir_path, on_device_added, on_device_removed, on_device_updated)
