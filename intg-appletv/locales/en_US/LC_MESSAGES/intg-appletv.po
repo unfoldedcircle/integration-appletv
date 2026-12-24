@@ -194,3 +194,7 @@ msgstr "Country code (blank: automatic)"
 #: ../setup_flow.py
 msgid "Developer token (blank: automatic)"
 msgstr "Developer token (blank: automatic)"
+
+#: ../setup_flow.py
+msgid "This step is optional: click _Next_ to skip it. You can enable it later."
+msgstr "This step is optional: click _Next_ to skip it. You can enable it later."

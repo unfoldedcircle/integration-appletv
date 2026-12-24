@@ -372,6 +372,7 @@ class AppleTVMediaPlayer(MediaPlayer, AppleTVEntity):
         if not isinstance(media_id, str):
             return StatusCodes.BAD_REQUEST
         if (apple_music := self._device.apple_music) is None:
+            _LOG.warning("[%s] Apple Music is not enabled in the integration setup", self._device.log_id)
             return StatusCodes.NOT_IMPLEMENTED
         try:
             request = await apple_music.get_play_request(media_id)
@@ -384,6 +385,7 @@ class AppleTVMediaPlayer(MediaPlayer, AppleTVEntity):
     async def browse(self, options: BrowseOptions) -> BrowseResults | StatusCodes:
         """Browse the Apple Music library and catalog."""
         if (apple_music := self._device.apple_music) is None:
+            _LOG.warning("[%s] Apple Music is not enabled in the integration setup", self._device.log_id)
             return StatusCodes.NOT_IMPLEMENTED
         try:
             return await apple_music.browse(options)
@@ -395,6 +397,7 @@ class AppleTVMediaPlayer(MediaPlayer, AppleTVEntity):
     async def search(self, options: SearchOptions) -> SearchResults | StatusCodes:
         """Search the Apple Music library or catalog."""
         if (apple_music := self._device.apple_music) is None:
+            _LOG.warning("[%s] Apple Music is not enabled in the integration setup", self._device.log_id)
             return StatusCodes.NOT_IMPLEMENTED
         try:
             return await apple_music.search(options)

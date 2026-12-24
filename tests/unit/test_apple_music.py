@@ -541,3 +541,29 @@ async def test_setup(
     assert stored().apple_music_user_token is None
     assert isinstance(await submit(enabled="false"), SetupComplete)
     assert not stored().apple_music
+
+
+async def test_first_setup_ends_with_apple_music(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Apple Music form is shown after pairing. The paired device is already stored."""
+    devices = Devices(str(tmp_path), None, None)
+    pairing = MagicMock(identifier="test", address=None, device_config=_device())
+    pairing.name = "Test"
+    pairing.enter_pin = AsyncMock()
+    pairing.disconnect = AsyncMock()
+    pairing.finish_pairing = AsyncMock(return_value=SimpleNamespace(credentials="credentials"))
+    monkeypatch.setattr("config.devices", devices)
+    monkeypatch.setattr("setup_flow.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr(setup_flow, "_pairing_apple_tv", pairing)
+    monkeypatch.setattr(setup_flow, "_reconfigured_device", None)
+    monkeypatch.setattr(setup_flow, "_setup_step", setup_flow.SetupSteps.PAIRING_COMPANION)
+
+    result = await setup_flow.driver_setup_handler(UserDataResponse({"pin_companion": "1234"}))
+    assert isinstance(result, RequestUserInput)
+    assert {"enabled", "access_token"} <= {setting["id"] for setting in result.settings}
+    assert devices.contains("test")
+
+    with patch("setup_flow.AppleMusic.verify", new_callable=AsyncMock):
+        result = await setup_flow.driver_setup_handler(UserDataResponse({"enabled": "true", "access_token": "user"}))
+    assert isinstance(result, SetupComplete)
+    device = devices.get("test")
+    assert device is not None and device.apple_music and device.apple_music_user_token == "user"  # noqa: S105

@@ -63,7 +63,9 @@ can change at any time.
 
 ### Configuration
 
-Start the setup of the integration, select the Apple TV and the action _Configure Apple Music for selected device_.
+Apple Music can be enabled in the last step of the setup, after pairing an Apple TV. This step is optional. To enable or
+change it later, start the setup
+again, select the Apple TV and the action _Configure Apple Music for selected device_.
 
 - The catalog doesn't require any further configuration: the access token is loaded automatically from the Apple
   Music web player and the country is taken from the settings of the Remote. They can be entered manually if this doesn't

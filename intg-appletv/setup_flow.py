@@ -562,16 +562,18 @@ async def _handle_user_data_airplay_pin(
     )
 
 
-async def _handle_user_data_companion_pin(msg: UserDataResponse) -> SetupComplete | SetupError:
+async def _handle_user_data_companion_pin(msg: UserDataResponse) -> RequestUserInput | SetupError:
     """
     Process user data companion pairing pin response in a setup process.
 
     Driver setup callback to provide requested user data during the setup process.
 
     :param msg: response data from the requested user data
-    :return: the setup action on how to continue: SetupComplete if a valid Apple TV device was chosen.
+    :return: the setup action on how to continue: the optional Apple Music configuration if the device has been paired.
     """
     global _pairing_apple_tv
+    global _setup_step
+    global _reconfigured_device
 
     _LOG.debug("User has entered the Companion PIN")
 
@@ -605,9 +607,12 @@ async def _handle_user_data_companion_pin(msg: UserDataResponse) -> SetupComplet
     _pairing_apple_tv = None
     await asyncio.sleep(1)
 
-    _LOG.info("Setup successfully completed for %s", device.name)
+    _LOG.info("Pairing successfully completed for %s", device.name)
 
-    return SetupComplete()
+    # The device is already stored: it remains configured if the user aborts the last step
+    _setup_step = SetupSteps.APPLE_MUSIC
+    _reconfigured_device = device
+    return _apple_music_form(device, first_setup=True)
 
 
 async def _handle_device_reconfigure(msg: UserDataResponse) -> SetupComplete | SetupError:
@@ -647,12 +652,18 @@ async def _handle_device_reconfigure(msg: UserDataResponse) -> SetupComplete | S
     return SetupComplete()
 
 
-def _apple_music_form(device: AtvDevice, error: dict[str, str] | None = None) -> RequestUserInput:
+def _apple_music_form(
+    device: AtvDevice, error: dict[str, str] | None = None, *, first_setup: bool = False
+) -> RequestUserInput:
     """
     Create the input form for Apple Music.
 
     The field identifiers ``token`` and ``access_token`` are redacted in the log messages of ucapi. Configured tokens
     are not sent back to the client.
+
+    :param device: Apple TV to configure
+    :param error: optional error message of the previous input
+    :param first_setup: True after pairing: Apple Music is optional and not enabled by default.
     """
     settings: list[dict[str, Any]] = []
     if error:
@@ -667,6 +678,11 @@ def _apple_music_form(device: AtvDevice, error: dict[str, str] | None = None) ->
                         __("Browse, search and play music without an additional app on the Apple TV."),
                         "\n\n",
                         __("Only your own library requires a media user token. All other fields can be left blank."),
+                        *(
+                            ["\n\n", __("This step is optional: click _Next_ to skip it. You can enable it later.")]
+                            if first_setup
+                            else []
+                        ),
                     )
                 }
             },
@@ -674,7 +690,7 @@ def _apple_music_form(device: AtvDevice, error: dict[str, str] | None = None) ->
         {
             "id": "enabled",
             "label": _a("Enable Apple Music"),
-            "field": {"checkbox": {"value": True}},
+            "field": {"checkbox": {"value": not first_setup}},
         },
         {
             "id": "access_token",
@@ -723,7 +739,8 @@ async def _handle_apple_music(msg: UserDataResponse) -> RequestUserInput | Setup
     token: str | None = None
     user_token: str | None = None
     storefront: str | None = None
-    enabled = msg.input_values.get("enabled", "true") == "true"
+    # Entering a token is sufficient to enable it
+    enabled = msg.input_values.get("enabled", "true") == "true" or bool(msg.input_values.get("access_token"))
     if enabled:
         token = normalize_token(msg.input_values.get("token", "")) or None
         user_token = normalize_token(msg.input_values.get("access_token", "")) or None
