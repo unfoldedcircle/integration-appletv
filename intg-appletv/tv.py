@@ -52,6 +52,8 @@ from pyee.asyncio import AsyncIOEventEmitter
 from ucapi import StatusCodes
 from ucapi.media_player import Attributes as MediaAttr, MediaContentType, RepeatMode, States as MediaState
 
+from apple_music import AppleMusic
+import apple_music_queue
 from config import AtvDevice, AtvProtocol
 import monkey_patch
 from utils import replace_bad_chars
@@ -280,7 +282,7 @@ PLAYING_STATE_CACHE: dict[str, int] = {}
 class AppleTv(interface.AudioListener, interface.DeviceListener):
     """Representing an Apple TV Device."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0915
         self,
         device: AtvDevice,
         loop: AbstractEventLoop | None = None,
@@ -298,6 +300,7 @@ class AppleTv(interface.AudioListener, interface.DeviceListener):
         if not device.credentials:
             device.credentials = []
         self._device: AtvDevice = device
+        self._apple_music: AppleMusic | None = self._create_apple_music(device)
         self._connect_task: Task[Any] | None = None
         self._connection_attempts: int = 0
         self._command_timeouts: deque[float] = deque(maxlen=MAX_COMMAND_TIMEOUTS)
@@ -360,6 +363,22 @@ class AppleTv(interface.AudioListener, interface.DeviceListener):
         self._background_tasks.add(task)
         task.add_done_callback(self._handle_background_task_done)
         return task
+
+    @staticmethod
+    def _create_apple_music(device: AtvDevice) -> AppleMusic | None:
+        if not device.apple_music_token:
+            return None
+        return AppleMusic(device.apple_music_token, device.apple_music_user_token, device.apple_music_storefront)
+
+    @property
+    def apple_music(self) -> AppleMusic | None:
+        """Return the Apple Music client, or None if Apple Music is not configured."""
+        return self._apple_music
+
+    async def close_apple_music(self) -> None:
+        """Close the Apple Music client. It can still be used afterwards and opens a new session if required."""
+        if self._apple_music:
+            await self._apple_music.close()
 
     @property
     def device_config(self) -> AtvDevice:
@@ -978,6 +997,9 @@ class AppleTv(interface.AudioListener, interface.DeviceListener):
             device.credentials = []
         self._device = device
         self._apple_tv_conf = None
+        if self._apple_music:
+            self._spawn_task(self._apple_music.close())
+        self._apple_music = self._create_apple_music(device)
 
     async def _start_polling(self) -> None:
         if self._atv is None:
@@ -1724,6 +1746,17 @@ class AppleTv(interface.AudioListener, interface.DeviceListener):
         except pyatv.exceptions.ProtocolError:
             _LOG.warning("[%s] Launch app: protocol error", self.log_id)
         return StatusCodes.SERVICE_UNAVAILABLE
+
+    @async_handle_atvlib_errors
+    async def play_music(self, track_ids: list[int], album_id: int | None = None) -> StatusCodes:
+        """Play songs from the Apple Music catalog in the Music app."""
+        assert self._atv is not None  # noqa: S101 — guaranteed by @async_handle_atvlib_errors
+        mrp = cast("FacadeRemoteControl", self._atv.remote_control).get(Protocol.MRP)
+        if mrp is None:
+            _LOG.warning("[%s] Playing music is not supported by the active connection", self.log_id)
+            return StatusCodes.SERVICE_UNAVAILABLE
+        await apple_music_queue.play_tracks(mrp.protocol, track_ids, album_id)
+        return StatusCodes.OK
 
     @async_handle_atvlib_errors
     async def app_switcher(self) -> StatusCodes:

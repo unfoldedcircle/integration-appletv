@@ -10,7 +10,7 @@ from asyncio import Lock
 from collections.abc import Callable, Iterator
 import contextlib
 import dataclasses
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 import json
 import logging
@@ -51,6 +51,12 @@ class AtvDevice:
     """Actual identifier of the device, which can change over time."""
     global_volume: bool | None = True
     """Change volume on all connected devices."""
+    apple_music_token: str | None = field(default=None, repr=False)
+    """Apple Music developer token (JWT). Enables media browsing and searching."""
+    apple_music_user_token: str | None = field(default=None, repr=False)
+    """Optional Apple Music media user token to access the library."""
+    apple_music_storefront: str | None = None
+    """Optional country code of the Apple Music catalog."""
 
 
 class _EnhancedJSONEncoder(json.JSONEncoder):
@@ -202,6 +208,9 @@ class Devices:
                     item.get("address"),
                     item.get("mac_address"),
                     item.get("global_volume", True),
+                    item.get("apple_music_token"),
+                    item.get("apple_music_user_token"),
+                    item.get("apple_music_storefront"),
                 )
                 self._config.append(atv)
             return True

@@ -46,11 +46,42 @@ Supported commands:
 - App switcher
 - Start screensaver
 - Stream audio to one or multiple output devices
+- Browse, search and play Apple Music (optional, see [Apple Music](#apple-music))
 
 Please note:
 
 - Certain commands like channel up & down are app dependant and don't work with every app!
 - Not every app provides media information and artwork.
+
+## Apple Music
+
+Albums, playlists and songs can be browsed, searched and played in the Music app of the Apple TV. No additional app is
+required on the Apple TV, but an Apple Music subscription. The Apple TV plays the music with its own account.
+
+This feature is experimental. It uses the undocumented web player API and an undocumented playback command, which Apple
+can change at any time.
+
+### Configuration
+
+1. Open [music.apple.com](https://music.apple.com) in a desktop browser and sign in.
+2. Run the following commands in the JavaScript console of the browser to get the tokens:
+   - Developer token (JWT): `MusicKit.getInstance().developerToken`
+   - Media user token: `MusicKit.getInstance().musicUserToken`
+3. Start the setup of the integration, select the Apple TV and the action _Configure Apple Music for selected device_.
+4. Paste the tokens. They are verified before they are stored.
+
+- The developer token is mandatory, the media user token is only required for your own library.
+- Both tokens expire. Repeat the steps to renew them: a field which is left blank keeps the current token.
+- The media user token gives access to your Apple Music library: don't share it. The tokens are stored unencrypted in the
+  configuration file of the integration.
+
+### Restrictions
+
+- Songs which you have uploaded and which are not available in the Apple Music catalog can't be played.
+- Music videos and radio stations are not supported.
+- At most 500 tracks of a playlist are played.
+- The catalog is searched by default. The library is searched from one of the library folders, or by selecting the
+  `directory` media class as filter.
 
 ## Requirements
 

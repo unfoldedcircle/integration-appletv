@@ -27,6 +27,7 @@ from ucapi import (
     UserDataResponse,
 )
 
+from apple_music import AppleMusic, AppleMusicError, normalize_token, token_expiration
 import config
 from config import AtvDevice, AtvProtocol
 import discover
@@ -46,6 +47,7 @@ class SetupSteps(IntEnum):
     PAIRING_AIRPLAY = 4
     PAIRING_COMPANION = 5
     RECONFIGURE = 6
+    APPLE_MUSIC = 7
 
 
 _setup_step = SetupSteps.INIT
@@ -113,7 +115,8 @@ async def driver_setup_handler(msg: SetupDriver) -> SetupAction:
         return await _handle_driver_setup(msg)
 
     if isinstance(msg, UserDataResponse):
-        _LOG.debug("%s", msg)
+        # Attention: the values can contain access tokens
+        _LOG.debug("Setup step %s, user response: %s", _setup_step.name, list(msg.input_values))
         match _setup_step:
             case SetupSteps.CONFIGURATION_MODE if "action" in msg.input_values:
                 return await _handle_configuration_mode(msg)
@@ -127,9 +130,11 @@ async def driver_setup_handler(msg: SetupDriver) -> SetupAction:
                 return await _handle_user_data_companion_pin(msg)
             case SetupSteps.RECONFIGURE:
                 return await _handle_device_reconfigure(msg)
+            case SetupSteps.APPLE_MUSIC:
+                return await _handle_apple_music(msg)
             case _:
                 pass
-        _LOG.error("No or invalid user response was received: %s", msg)
+        _LOG.error("No or invalid user response was received: %s", list(msg.input_values))
     elif isinstance(msg, AbortDriverSetup):
         _LOG.info("Setup was aborted with code: %s", msg.error)
         if _pairing_apple_tv is not None:
@@ -204,6 +209,12 @@ async def _handle_driver_setup(msg: DriverSetupRequest) -> RequestUserInput | Se
             )
             dropdown_actions.append(
                 {
+                    "id": "apple_music",
+                    "label": _a("Configure Apple Music for selected device"),
+                },
+            )
+            dropdown_actions.append(
+                {
                     "id": "reset",
                     "label": _a("Reset configuration and reconfigure"),
                 },
@@ -234,7 +245,9 @@ async def _handle_driver_setup(msg: DriverSetupRequest) -> RequestUserInput | Se
     return __user_input_discovery()
 
 
-async def _handle_configuration_mode(msg: UserDataResponse) -> RequestUserInput | SetupComplete | SetupError:
+async def _handle_configuration_mode(  # noqa: PLR0915
+    msg: UserDataResponse,
+) -> RequestUserInput | SetupComplete | SetupError:
     """
     Process user data response from the configuration mode screen.
 
@@ -331,6 +344,16 @@ async def _handle_configuration_mode(msg: UserDataResponse) -> RequestUserInput 
                     __global_volume(enabled=global_volume),
                 ],
             )
+
+        case "apple_music":
+            choice = msg.input_values["choice"]
+            selected_device = config.get_devices().get(choice)
+            if not selected_device:
+                _LOG.warning("Can not configure device from configuration: %s", choice)
+                return SetupError(error_type=IntegrationSetupError.OTHER)
+            _setup_step = SetupSteps.APPLE_MUSIC
+            _reconfigured_device = selected_device
+            return _apple_music_form(selected_device)
 
         case "reset":
             config.get_devices().clear()  # triggers device instance removal
@@ -620,6 +643,120 @@ async def _handle_device_reconfigure(msg: UserDataResponse) -> SetupComplete | S
     new_identifier = _reconfigured_device.mac_address or _reconfigured_device.identifier
     _LOG.info("Setup successfully completed for %s with new identifier : %s", _reconfigured_device.name, new_identifier)
 
+    return SetupComplete()
+
+
+def _apple_music_form(device: AtvDevice, error: dict[str, str] | None = None) -> RequestUserInput:
+    """
+    Create the input form for the Apple Music tokens.
+
+    The field identifiers ``token`` and ``access_token`` are redacted in the log messages of ucapi. Configured tokens
+    are not sent back to the client.
+    """
+    settings: list[dict[str, Any]] = []
+    if error:
+        settings.append({"id": "error", "label": _a("Error"), "field": {"label": {"value": error}}})
+    settings.append(
+        {
+            "id": "info",
+            "label": _a("Apple Music"),
+            "field": {
+                "label": {
+                    "value": _am(
+                        __("Browse, search and play music without an additional app on the Apple TV."),
+                        "\n\n",
+                        __("Both tokens expire and must be renewed. Leave a field blank to keep the current token."),
+                    )
+                }
+            },
+        }
+    )
+    if device.apple_music_token:
+        expiration = token_expiration(device.apple_music_token)
+        settings.append(
+            {
+                "id": "status",
+                "label": _a("Current developer token"),
+                "field": {
+                    "label": {
+                        "value": _af("Valid until {date}", date=expiration.date().isoformat())
+                        if expiration
+                        else _a("Configured")
+                    }
+                },
+            }
+        )
+    settings += [
+        {
+            "id": "token",
+            "label": _a("Developer token (JWT)"),
+            "field": {"password": {"value": ""}},
+        },
+        {
+            "id": "access_token",
+            "label": _a("Media user token (optional, for your library)"),
+            "field": {"password": {"value": ""}},
+        },
+        {
+            "id": "storefront",
+            "label": _a("Country code (blank: from your account)"),
+            "field": {"text": {"value": device.apple_music_storefront or ""}},
+        },
+    ]
+    if device.apple_music_token:
+        settings.append(
+            {
+                "id": "remove_apple_music",
+                "label": _a("Remove Apple Music configuration"),
+                "field": {"checkbox": {"value": False}},
+            }
+        )
+    return RequestUserInput(_a("Configure Apple Music"), settings)
+
+
+async def _handle_apple_music(msg: UserDataResponse) -> RequestUserInput | SetupComplete | SetupError:
+    """
+    Process the Apple Music tokens.
+
+    The tokens are verified before they are stored. The form is shown again if they are not accepted.
+
+    :param msg: response data from the requested user data
+    :return: the setup action on how to continue: SetupComplete after updating configuration
+    """
+    device = _reconfigured_device
+    if device is None:
+        return SetupError()
+
+    if msg.input_values.get("remove_apple_music", "false") == "true":
+        device.apple_music_token = None
+        device.apple_music_user_token = None
+        device.apple_music_storefront = None
+    else:
+        token = normalize_token(msg.input_values.get("token", "")) or device.apple_music_token
+        user_token = normalize_token(msg.input_values.get("access_token", "")) or device.apple_music_user_token
+        storefront = msg.input_values.get("storefront", "").strip().lower() or None
+        if not token:
+            return _apple_music_form(device, _a("The developer token is missing."))
+        if storefront and not (len(storefront) == 2 and storefront.isascii() and storefront.isalpha()):
+            return _apple_music_form(device, _a("The country code must have two letters."))
+
+        apple_music = AppleMusic(token, user_token, storefront)
+        try:
+            await apple_music.verify()
+        except AppleMusicError as err:
+            _LOG.warning("Apple Music configuration not accepted: %s", err)
+            return _apple_music_form(device, {"en": str(err)})
+        finally:
+            await apple_music.close()
+
+        device.apple_music_token = token
+        device.apple_music_user_token = user_token
+        device.apple_music_storefront = storefront
+
+    config.get_devices().add_or_update(device)  # triggers ATV instance update
+
+    await asyncio.sleep(1)
+    _LOG.info("Apple Music configuration updated for %s", device.name)
     return SetupComplete()
 
 

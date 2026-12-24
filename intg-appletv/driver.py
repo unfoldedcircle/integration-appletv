@@ -160,6 +160,7 @@ async def on_unsubscribe_entities(entity_ids: list[str]) -> None:
             device = _configured_atvs.pop(device_id)
             _LOG.info("Removed '%s' from configured devices and disconnect", device.name)
             await device.disconnect()
+            await device.close_apple_music()
             device.events.remove_all_listeners()
 
 
@@ -304,6 +305,13 @@ def _register_available_entities(device_config: config.AtvDevice, device: tv.App
         if api.available_entities.contains(entity.id):
             api.available_entities.remove(entity.id)
         added |= api.available_entities.add(entity)
+
+    # Media browsing can be enabled or disabled for an entity which is already in use
+    configured = api.configured_entities.get(media_player_entity.id)
+    if isinstance(configured, AppleTVMediaPlayer):
+        configured.features = media_player_entity.features
+        search_classes = media_player.Attributes.SEARCH_MEDIA_CLASSES
+        configured.attributes[search_classes] = media_player_entity.attributes.get(search_classes, [])
     return added
 
 
@@ -331,6 +339,7 @@ def on_device_removed(device: config.AtvDevice | None) -> None:
         _LOG.debug("Configuration cleared, disconnecting & removing all configured ATV instances")
         for atv in _configured_atvs.values():
             _spawn_task(atv.disconnect())
+            _spawn_task(atv.close_apple_music())
             atv.events.remove_all_listeners()
             atv.remove_cache()
         _configured_atvs.clear()
@@ -340,6 +349,7 @@ def on_device_removed(device: config.AtvDevice | None) -> None:
         _LOG.debug("Disconnecting from removed ATV %s", device.identifier)
         atv = _configured_atvs.pop(device.identifier)
         _spawn_task(atv.disconnect())
+        _spawn_task(atv.close_apple_music())
         atv.events.remove_all_listeners()
         atv.remove_cache()
         for entity in _get_entities(atv.identifier, include_all=True):
@@ -383,6 +393,8 @@ async def main() -> None:
 
     level = os.getenv("UC_LOG_LEVEL", "DEBUG").upper()
     logging.getLogger("tv").setLevel(level)
+    logging.getLogger("apple_music").setLevel(level)
+    logging.getLogger("apple_music_queue").setLevel(level)
     logging.getLogger("driver").setLevel(level)
     logging.getLogger("config").setLevel(level)
     logging.getLogger("discover").setLevel(level)
