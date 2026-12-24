@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 import logging
 import re
+import time
 from typing import Any
 
 import aiohttp
@@ -39,6 +40,8 @@ SMALL_PAGE_SIZE = 25
 """Page size of the search, recently added and catalog artist endpoints."""
 RECENTLY_PLAYED_PAGE_SIZE = 10
 MIN_QUERY_LENGTH = 2
+USER_TOKEN_CHECK_INTERVAL = 3600.0
+"""Time in seconds before an accepted media user token is verified again when opening the media browser."""
 
 SCHEME = "music://"
 SEARCH_MEDIA_CLASSES = [MediaClass.ALBUM, MediaClass.PLAYLIST, MediaClass.ARTIST, MediaClass.TRACK]
@@ -48,7 +51,17 @@ SEARCH_LIBRARY_CLASS = MediaClass.DIRECTORY
 _MEDIA_ID_PATTERN = re.compile(
     r"music://(?:(?P<type>song|album|artist|playlist)/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*))(?:/(?P<track>[A-Za-z0-9][A-Za-z0-9._-]*))?"
 )
+_USER_PATH = "/v1/me/"
+"""Path prefix of all requests which require a media user token."""
 _LIBRARY_ID_PREFIXES = ("l.", "p.", "i.", "r.")
+
+
+class UserTokenError(AppleMusicError):
+    """The media user token has expired or has been revoked. Only the user can get a new one."""
+
+    def __init__(self) -> None:
+        """Create instance."""
+        super().__init__("Media user token is not valid or has expired", StatusCodes.UNAUTHORIZED)
 
 
 @dataclass(frozen=True)
@@ -67,7 +80,7 @@ class _Folder:
     @property
     def library(self) -> bool:
         """Return True if the folder requires a media user token."""
-        return self.path.startswith("/v1/me/")
+        return self.path.startswith(_USER_PATH)
 
 
 _CHARTS = "/v1/catalog/{storefront}/charts"
@@ -190,6 +203,20 @@ def _to_media_item(resource: Mapping[str, Any], parent_id: str | None = None) ->
     )
 
 
+def _token_expired_item() -> BrowseMediaItem:
+    """Return an item without function to inform the user in the media browser."""
+    return BrowseMediaItem(
+        media_id=f"{SCHEME}token-expired",
+        title="Library access has expired",
+        subtitle="Enter a new media user token in the integration setup",
+        media_class=MediaClass.DIRECTORY,
+        media_type=MediaContentType.MUSIC,
+        can_browse=False,
+        can_play=False,
+        can_search=False,
+    )
+
+
 def _track_id(resource: Mapping[str, Any]) -> int | None:
     """
     Return the catalog identifier of a song.
@@ -230,6 +257,8 @@ class AppleMusic:
         self._api_url = api_url
         self._web_player_token = web_player_token or get_web_player_token()
         self._session: aiohttp.ClientSession | None = None
+        self._user_token_checked_at: float | None = None
+        """Time of the last request accepted with the media user token."""
 
     async def close(self) -> None:
         """Close all connections."""
@@ -261,15 +290,18 @@ class AppleMusic:
             if status != HTTPStatus.UNAUTHORIZED:
                 self._token = None
 
+        library = path.startswith(_USER_PATH)
         match status:
             case HTTPStatus.OK:
+                if library:
+                    self._user_token_checked_at = time.monotonic()
                 return data
             case HTTPStatus.UNAUTHORIZED:
                 msg = "Developer token is not valid or has expired"
                 raise AppleMusicError(msg, StatusCodes.UNAUTHORIZED)
-            case HTTPStatus.FORBIDDEN:
-                msg = "Media user token is not valid or has expired"
-                raise AppleMusicError(msg, StatusCodes.UNAUTHORIZED)
+            case HTTPStatus.FORBIDDEN if library:
+                self._user_token_checked_at = None
+                raise UserTokenError
             case HTTPStatus.NOT_FOUND:
                 msg = f"Not found: {path}"
                 raise AppleMusicError(msg, StatusCodes.NOT_FOUND)
@@ -281,12 +313,14 @@ class AppleMusic:
         self, path: str, params: Mapping[str, str | int] | None, token: str
     ) -> tuple[int, dict[str, Any]]:
         if self._session is None:
-            headers = {"Origin": WEB_PLAYER_URL}
-            if self._user_token:
-                headers["Media-User-Token"] = self._user_token
-            self._session = aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT))
+            self._session = aiohttp.ClientSession(
+                headers={"Origin": WEB_PLAYER_URL}, timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
+            )
         try:
             headers = {"Authorization": f"Bearer {token}"}
+            if self._user_token and path.startswith(_USER_PATH):
+                # An expired media user token must not have an influence on catalog requests
+                headers["Media-User-Token"] = self._user_token
             async with self._session.get(self._api_url + path, params=params, headers=headers) as response:
                 data = await response.json(content_type=None) if response.status == HTTPStatus.OK else {}
                 return response.status, data
@@ -300,9 +334,7 @@ class AppleMusic:
         if self._user_token:
             try:
                 data = await self._get("/v1/me/storefront")
-            except AppleMusicError as err:
-                if err.status_code != StatusCodes.UNAUTHORIZED:
-                    raise
+            except UserTokenError as err:
                 # The catalog must remain available if the media user token has expired
                 _LOG.warning("Cannot get country of the account: %s", err)
             else:
@@ -384,25 +416,64 @@ class AppleMusic:
         """
         Browse the library and the catalog.
 
+        If the media user token has expired, an item with an explanation is returned instead of the library.
+
         :raises AppleMusicError: if the request failed.
         """
         paging = options.paging or Paging()
         media_id = options.media_id or SCHEME
 
         if media_id == SCHEME:
-            folders = [key for key, folder in _FOLDERS.items() if self._user_token or not folder.library]
-            page = folders[paging.offset : paging.offset + paging.limit]
-            root = BrowseMediaItem(
-                media_id=SCHEME,
-                title="Apple Music",
-                media_class=MediaClass.DIRECTORY,
-                media_type=MediaContentType.MUSIC,
-                can_browse=True,
-                can_play=False,
-                can_search=True,
-                items=[self._folder_item(key) for key in page],
-            )
-            return BrowseResults(media=root, pagination=Pagination(paging.page, len(page), len(folders)))
+            return await self._browse_root(paging)
+        try:
+            return await self._browse_container(media_id, paging)
+        except UserTokenError as err:
+            _LOG.warning("Cannot browse %s: %s", media_id, err)
+            folder_id = media_id.removeprefix(SCHEME)
+            media = self._folder_item(folder_id) if folder_id in _FOLDERS else self._root_item()
+            media.media_id = media_id
+            media.items = [_token_expired_item()]
+            return BrowseResults(media=media, pagination=Pagination(paging.page, 1, 1))
+
+    @staticmethod
+    def _root_item() -> BrowseMediaItem:
+        return BrowseMediaItem(
+            media_id=SCHEME,
+            title="Apple Music",
+            media_class=MediaClass.DIRECTORY,
+            media_type=MediaContentType.MUSIC,
+            can_browse=True,
+            can_play=False,
+            can_search=True,
+        )
+
+    async def _browse_root(self, paging: Paging) -> BrowseResults:
+        library = await self._is_library_available()
+        items = [self._folder_item(key) for key, folder in _FOLDERS.items() if library or not folder.library]
+        if self._user_token and not library:
+            items.insert(0, _token_expired_item())
+        root = self._root_item()
+        root.items = items[paging.offset : paging.offset + paging.limit]
+        return BrowseResults(media=root, pagination=Pagination(paging.page, len(root.items), len(items)))
+
+    async def _is_library_available(self) -> bool:
+        """Return False if there's no media user token or if it isn't accepted anymore."""
+        if not self._user_token:
+            return False
+        checked_at = self._user_token_checked_at
+        if checked_at is not None and time.monotonic() - checked_at < USER_TOKEN_CHECK_INTERVAL:
+            return True
+        try:
+            await self._get("/v1/me/storefront")
+        except UserTokenError as err:
+            _LOG.warning("Library is not available: %s", err)
+            return False
+        except AppleMusicError as err:
+            # Not related to the token, e.g. a network error
+            _LOG.warning("Cannot verify media user token: %s", err)
+        return True
+
+    async def _browse_container(self, media_id: str, paging: Paging) -> BrowseResults:
 
         folder_id = media_id.removeprefix(SCHEME)
         if folder_id in _FOLDERS:
@@ -479,6 +550,9 @@ class AppleMusic:
         }
         try:
             results = (await self._get(path, params)).get("results", {})
+        except UserTokenError as err:
+            _LOG.warning("Cannot search the library: %s", err)
+            return SearchResults(media=[_token_expired_item()], pagination=Pagination(paging.page, 1, 1))
         except AppleMusicError as err:
             if err.status_code != StatusCodes.NOT_FOUND:
                 raise

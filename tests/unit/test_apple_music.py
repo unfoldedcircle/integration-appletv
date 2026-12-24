@@ -91,6 +91,7 @@ class FakeApi:
             return web.Response(status=401)
         if request.path.startswith("/v1/me/") and request.headers.get("Media-User-Token") != USER_TOKEN:
             return web.Response(status=403)
+        assert request.path.startswith("/v1/me/") or "Media-User-Token" not in request.headers
         offset = int(request.query.get("offset", "0"))
         limit = int(request.query.get("limit", "25"))
 
@@ -155,7 +156,7 @@ async def fixture_music(server: tuple[FakeApi, str]) -> AsyncIterator[AppleMusic
 
 
 async def test_root_contains_library_and_catalog(music: AppleMusic) -> None:
-    """The root lists the folders without a request."""
+    """The root lists all folders if there's a valid media user token."""
     result = await music.browse(BrowseOptions(paging=Paging(1, 50)))
     assert result.media is not None and result.media.items is not None
     titles = [item.title for item in result.media.items]
@@ -280,8 +281,53 @@ async def test_catalog_is_available_with_expired_user_token(server: tuple[FakeAp
     client = AppleMusic(TOKEN, "old", api_url=server[1], web_player_token=provider)
     result = await client.browse(BrowseOptions(media_id="music://album/500"))
     assert result.media is not None and result.media.title == "Catalog album"
-    with pytest.raises(AppleMusicError):
-        await client.browse(BrowseOptions(media_id="music://library/albums"))
+    await client.close()
+
+
+async def test_expired_user_token_is_shown_in_browser(server: tuple[FakeApi, str]) -> None:
+    """The user must be informed in the media browser if the media user token has expired."""
+    api, url = server
+    provider = MagicMock()
+    provider.storefront = "fr"
+    client = AppleMusic(TOKEN, USER_TOKEN, api_url=url, web_player_token=provider)
+    notice = "Library access has expired"
+
+    async def titles(media_id: str | None = None) -> list[str]:
+        result = await client.browse(BrowseOptions(media_id=media_id, paging=Paging(1, 50)))
+        assert result.media is not None and result.media.items is not None
+        assert result.pagination.count == len(result.media.items)
+        return [item.title for item in result.media.items]
+
+    # An accepted token is not verified every time
+    assert notice not in await titles()
+    count = len(api.requests)
+    assert notice not in await titles()
+    assert len(api.requests) == count
+
+    client._user_token = "old"  # noqa: S105, SLF001
+    assert await titles("music://library/albums") == [notice]
+    assert await titles("music://playlist/p.1") == [notice]
+    root = await titles()
+    assert root[0] == notice
+    assert len(root) == 4  # charts are still available
+    assert "Top songs" in root
+    assert await titles("music://charts/albums") == ["Top"]
+
+    result = await client.search(SearchOptions(query="abc", media_id="music://library/albums"))
+    assert [item.title for item in result.media] == [notice]
+    assert not result.media[0].can_play
+    assert not result.media[0].can_browse
+    result = await client.search(SearchOptions(query="abc"))
+    assert [item.title for item in result.media] == ["Catalog album", "Song"]
+    await client.close()
+
+
+async def test_library_folders_remain_if_token_cannot_be_verified() -> None:
+    """A network error doesn't mean that the token has expired."""
+    client = AppleMusic(TOKEN, USER_TOKEN, api_url="http://127.0.0.1:1")
+    result = await client.browse(BrowseOptions(paging=Paging(1, 50)))
+    assert result.media is not None and result.media.items is not None
+    assert result.media.items[0].title == "Playlists"
     await client.close()
 
 

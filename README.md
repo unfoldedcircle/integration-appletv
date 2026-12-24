@@ -96,13 +96,15 @@ The setup screen shows the same instructions. Use a computer: mobile browsers do
 ‼️ The media user token gives access to your Apple Music library: don't share it. It is stored unencrypted in the
 configuration file of the integration.
 
-The token expires after some months and has to be replaced with a new one. The catalog remains available without it.
+The token expires after about 6 months, or earlier if Apple revokes it. Apple doesn't provide a way to renew it
+automatically: get a new one and enter it with the action _Configure Apple Music for selected device_. In the meantime,
+the media browser shows _Library access has expired_ instead of the library, and the catalog remains available.
 
 ### Troubleshooting
 
 - The media browser doesn't show anything: check that Apple Music is enabled for this Apple TV in the setup. If it is,
   remove the Apple TV entity from the Remote and add it again to update its features.
-- The library is no longer available: the media user token has probably expired. Enter a new one in the setup.
+- The media browser shows _Library access has expired_: enter a new media user token in the setup.
 - The charts of another country are shown: enter the country code in the setup, e.g. `fr`.
 
 ### Restrictions
