@@ -543,8 +543,18 @@ async def test_setup(
     assert not stored().apple_music
 
 
-async def test_first_setup_ends_with_apple_music(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The Apple Music form is shown after pairing. The paired device is already stored."""
+@pytest.mark.parametrize(
+    ("values", "enabled"),
+    [
+        ({"enabled": "false", "access_token": "", "token": "", "storefront": ""}, False),
+        ({"enabled": "true", "access_token": ""}, True),
+        ({"enabled": "false", "access_token": "user"}, True),
+    ],
+)
+async def test_apple_music_is_optional_in_first_setup(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch, values: dict[str, str], *, enabled: bool
+) -> None:
+    """The Apple Music form is shown after pairing and can be skipped. The paired device is already stored."""
     devices = Devices(str(tmp_path), None, None)
     pairing = MagicMock(identifier="test", address=None, device_config=_device())
     pairing.name = "Test"
@@ -559,11 +569,15 @@ async def test_first_setup_ends_with_apple_music(tmp_path: Any, monkeypatch: pyt
 
     result = await setup_flow.driver_setup_handler(UserDataResponse({"pin_companion": "1234"}))
     assert isinstance(result, RequestUserInput)
-    assert {"enabled", "access_token"} <= {setting["id"] for setting in result.settings}
+    fields = {setting["id"]: setting["field"] for setting in result.settings}
+    assert fields["enabled"] == {"checkbox": {"value": False}}
     assert devices.contains("test")
 
-    with patch("setup_flow.AppleMusic.verify", new_callable=AsyncMock):
-        result = await setup_flow.driver_setup_handler(UserDataResponse({"enabled": "true", "access_token": "user"}))
+    with patch("setup_flow.AppleMusic.verify", new_callable=AsyncMock) as verify:
+        result = await setup_flow.driver_setup_handler(UserDataResponse(values))
     assert isinstance(result, SetupComplete)
+    assert verify.await_count == int(enabled)
     device = devices.get("test")
-    assert device is not None and device.apple_music and device.apple_music_user_token == "user"  # noqa: S105
+    assert device is not None
+    assert device.apple_music == enabled
+    assert device.apple_music_user_token == (values["access_token"] or None)
