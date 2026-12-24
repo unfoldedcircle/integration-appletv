@@ -693,6 +693,28 @@ def _apple_music_form(
             "field": {"checkbox": {"value": not first_setup}},
         },
         {
+            "id": "token_help",
+            "label": _a("How to get the media user token"),
+            "field": {
+                "label": {
+                    "value": _am(
+                        "1. ",
+                        # Translators: keep the Markdown link
+                        __("Open [music.apple.com](https://music.apple.com) in a browser on a computer and sign in."),
+                        "\n2. ",
+                        __("Open the developer tools: F12, or Cmd+Option+I on a Mac."),
+                        "\n3. ",
+                        __("Chrome, Edge: _Application_ tab. Firefox, Safari: _Storage_ tab."),
+                        "\n4. ",
+                        # Translators: do not translate media-user-token
+                        __("Select _Cookies_, music.apple.com, and copy the value of **media-user-token**."),
+                        "\n5. ",
+                        __("Paste it in the field below. Keep it secret: it gives access to your library."),
+                    )
+                }
+            },
+        },
+        {
             "id": "access_token",
             "label": _a("New media user token (for your library)")
             if device.apple_music_user_token

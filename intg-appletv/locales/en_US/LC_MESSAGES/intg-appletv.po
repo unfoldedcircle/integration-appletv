@@ -198,3 +198,27 @@ msgstr "Developer token (blank: automatic)"
 #: ../setup_flow.py
 msgid "This step is optional: click _Next_ to skip it. You can enable it later."
 msgstr "This step is optional: click _Next_ to skip it. You can enable it later."
+
+#: ../setup_flow.py
+msgid "How to get the media user token"
+msgstr "How to get the media user token"
+
+#: ../setup_flow.py
+msgid "Open [music.apple.com](https://music.apple.com) in a browser on a computer and sign in."
+msgstr "Open [music.apple.com](https://music.apple.com) in a browser on a computer and sign in."
+
+#: ../setup_flow.py
+msgid "Open the developer tools: F12, or Cmd+Option+I on a Mac."
+msgstr "Open the developer tools: F12, or Cmd+Option+I on a Mac."
+
+#: ../setup_flow.py
+msgid "Chrome, Edge: _Application_ tab. Firefox, Safari: _Storage_ tab."
+msgstr "Chrome, Edge: _Application_ tab. Firefox, Safari: _Storage_ tab."
+
+#: ../setup_flow.py
+msgid "Select _Cookies_, music.apple.com, and copy the value of **media-user-token**."
+msgstr "Select _Cookies_, music.apple.com, and copy the value of **media-user-token**."
+
+#: ../setup_flow.py
+msgid "Paste it in the field below. Keep it secret: it gives access to your library."
+msgstr "Paste it in the field below. Keep it secret: it gives access to your library."
