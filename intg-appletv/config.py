@@ -15,6 +15,7 @@ from enum import StrEnum
 import json
 import logging
 from pathlib import Path
+import shutil
 from typing import Any
 
 import pyatv
@@ -198,10 +199,14 @@ class Devices:
 
         :return: True if the configuration could be loaded.
         """
+        invalid = 0
         try:
             with self._cfg_file_path.open(encoding="utf-8") as f:
                 data = json.load(f)
             for item in data:
+                if not item.get("identifier"):
+                    invalid += 1
+                    continue
                 # not using AtvDevice(**item) to be able to migrate old configuration files with missing attributes
                 atv = AtvDevice(
                     item.get("identifier"),
@@ -217,6 +222,17 @@ class Devices:
                     item.get("apple_music_storefront"),
                 )
                 self._config.append(atv)
+            if invalid:
+                # Most likely the file of another integration: don't lose it with the next change
+                backup = self._cfg_file_path.with_suffix(".json.bak")
+                if not backup.exists():
+                    shutil.copyfile(self._cfg_file_path, backup)
+                _LOG.error(
+                    "Ignoring %d entries without identifier in %s: not a configuration of this integration? Backup: %s",
+                    invalid,
+                    self._cfg_file_path,
+                    backup,
+                )
             return True
         except OSError as err:
             _LOG.error("Cannot open the config file: %s", err)
