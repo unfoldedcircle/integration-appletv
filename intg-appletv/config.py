@@ -10,11 +10,12 @@ from asyncio import Lock
 from collections.abc import Callable, Iterator
 import contextlib
 import dataclasses
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 import json
 import logging
 from pathlib import Path
+import shutil
 from typing import Any
 
 import pyatv
@@ -51,6 +52,14 @@ class AtvDevice:
     """Actual identifier of the device, which can change over time."""
     global_volume: bool | None = True
     """Change volume on all connected devices."""
+    apple_music: bool = False
+    """Enable browsing, searching and playing Apple Music."""
+    apple_music_token: str | None = field(default=None, repr=False)
+    """Optional Apple Music developer token (JWT). Loaded automatically if not set."""
+    apple_music_user_token: str | None = field(default=None, repr=False)
+    """Optional Apple Music media user token to access the library."""
+    apple_music_storefront: str | None = None
+    """Optional country code of the Apple Music catalog."""
 
 
 class _EnhancedJSONEncoder(json.JSONEncoder):
@@ -190,10 +199,14 @@ class Devices:
 
         :return: True if the configuration could be loaded.
         """
+        invalid = 0
         try:
             with self._cfg_file_path.open(encoding="utf-8") as f:
                 data = json.load(f)
             for item in data:
+                if not item.get("identifier"):
+                    invalid += 1
+                    continue
                 # not using AtvDevice(**item) to be able to migrate old configuration files with missing attributes
                 atv = AtvDevice(
                     item.get("identifier"),
@@ -202,8 +215,24 @@ class Devices:
                     item.get("address"),
                     item.get("mac_address"),
                     item.get("global_volume", True),
+                    # configurations of the first version were enabled by the token
+                    item.get("apple_music", bool(item.get("apple_music_token"))),
+                    item.get("apple_music_token"),
+                    item.get("apple_music_user_token"),
+                    item.get("apple_music_storefront"),
                 )
                 self._config.append(atv)
+            if invalid:
+                # Most likely the file of another integration: don't lose it with the next change
+                backup = self._cfg_file_path.with_suffix(".json.bak")
+                if not backup.exists():
+                    shutil.copyfile(self._cfg_file_path, backup)
+                _LOG.error(
+                    "Ignoring %d entries without identifier in %s: not a configuration of this integration? Backup: %s",
+                    invalid,
+                    self._cfg_file_path,
+                    backup,
+                )
             return True
         except OSError as err:
             _LOG.error("Cannot open the config file: %s", err)

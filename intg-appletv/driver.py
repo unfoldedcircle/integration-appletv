@@ -25,6 +25,7 @@ import ucapi
 from ucapi import Entity, media_player
 import ucapi.api as uc
 
+import apple_music_token
 import config
 from entities import AppleTVEntity
 from i18n import _a
@@ -68,6 +69,18 @@ def _spawn_task(coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
     _background_tasks.add(task)
     task.add_done_callback(_handle_background_task_done)
     return task
+
+
+@api.listens_to(ucapi.Events.CLIENT_CONNECTED)
+async def on_client_connected(websocket: Any) -> None:
+    """Get the country of the Remote, which is required to select the Apple Music catalog."""
+    try:
+        localization = await api.get_localization_cfg(websocket)
+    except (TimeoutError, ConnectionError) as err:
+        _LOG.warning("Cannot get localization settings of the Remote: %s", type(err).__name__)
+        return
+    if localization:
+        apple_music_token.get_web_player_token().set_storefront(localization.get("country_code"))
 
 
 @api.listens_to(ucapi.Events.CONNECT)
@@ -160,6 +173,7 @@ async def on_unsubscribe_entities(entity_ids: list[str]) -> None:
             device = _configured_atvs.pop(device_id)
             _LOG.info("Removed '%s' from configured devices and disconnect", device.name)
             await device.disconnect()
+            await device.close_apple_music()
             device.events.remove_all_listeners()
 
 
@@ -304,6 +318,13 @@ def _register_available_entities(device_config: config.AtvDevice, device: tv.App
         if api.available_entities.contains(entity.id):
             api.available_entities.remove(entity.id)
         added |= api.available_entities.add(entity)
+
+    # Media browsing can be enabled or disabled for an entity which is already in use
+    configured = api.configured_entities.get(media_player_entity.id)
+    if isinstance(configured, AppleTVMediaPlayer):
+        configured.features = media_player_entity.features
+        search_classes = media_player.Attributes.SEARCH_MEDIA_CLASSES
+        configured.attributes[search_classes] = media_player_entity.attributes.get(search_classes, [])
     return added
 
 
@@ -331,6 +352,7 @@ def on_device_removed(device: config.AtvDevice | None) -> None:
         _LOG.debug("Configuration cleared, disconnecting & removing all configured ATV instances")
         for atv in _configured_atvs.values():
             _spawn_task(atv.disconnect())
+            _spawn_task(atv.close_apple_music())
             atv.events.remove_all_listeners()
             atv.remove_cache()
         _configured_atvs.clear()
@@ -340,6 +362,7 @@ def on_device_removed(device: config.AtvDevice | None) -> None:
         _LOG.debug("Disconnecting from removed ATV %s", device.identifier)
         atv = _configured_atvs.pop(device.identifier)
         _spawn_task(atv.disconnect())
+        _spawn_task(atv.close_apple_music())
         atv.events.remove_all_listeners()
         atv.remove_cache()
         for entity in _get_entities(atv.identifier, include_all=True):
@@ -383,6 +406,9 @@ async def main() -> None:
 
     level = os.getenv("UC_LOG_LEVEL", "DEBUG").upper()
     logging.getLogger("tv").setLevel(level)
+    logging.getLogger("apple_music").setLevel(level)
+    logging.getLogger("apple_music_queue").setLevel(level)
+    logging.getLogger("apple_music_token").setLevel(level)
     logging.getLogger("driver").setLevel(level)
     logging.getLogger("config").setLevel(level)
     logging.getLogger("discover").setLevel(level)
@@ -419,6 +445,8 @@ async def main() -> None:
     CompanionAPI.connect = monkey_patch.patched_companion_api_connect
     MrpProtocol.start = monkey_patch.patched_mrp_protocol_start
     AP2Session.setup_remote_control = monkey_patch.patched_ap2_session_setup_remote_control
+
+    apple_music_token.web_player_token = apple_music_token.WebPlayerToken(api.config_dir_path)
 
     # load paired devices
     config.devices = config.Devices(api.config_dir_path, on_device_added, on_device_removed, on_device_updated)
