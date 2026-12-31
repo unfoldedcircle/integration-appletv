@@ -182,6 +182,15 @@ docker run --rm --name builder \
         --add-data intg-appletv/locales:locales --collect-all zeroconf intg-appletv/driver.py"
 ```
 
+## Releases
+
+A release is prepared as a pull request with the [release skill](.claude/skills/release/SKILL.md) of Claude Code, which
+also describes the manual steps:
+
+1. `/release x.y.z` creates the pull request with the version, changelog and license updates.
+2. Review and merge the pull request.
+3. `/release tag x.y.z` creates the annotated tag. This starts the GitHub release build.
+
 ## Versioning
 
 We use [SemVer](http://semver.org/) for versioning. For the versions available, see the
@@ -200,3 +209,6 @@ Please read our [contribution guidelines](CONTRIBUTING.md) before opening a pull
 
 This project is licensed under the [**Mozilla Public License 2.0**](https://choosealicense.com/licenses/mpl-2.0/).
 See the [LICENSE](LICENSE) file for details.
+
+The licenses of the Python packages which are shipped with the integration are listed in
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). The file is part of the installation archive, see [licenses](docs/licenses.md).
